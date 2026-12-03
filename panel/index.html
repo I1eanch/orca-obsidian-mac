@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Obsidian for Orca</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="shell" class="shell">
+    <header class="header">
+      <div class="logo" aria-hidden="true">O</div>
+      <div class="titles">
+        <h1>Obsidian</h1>
+      </div>
+      <button id="help-open" type="button" class="icon-btn" data-i18n-title="help" data-i18n-aria="help" title="Help" aria-label="Help">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+      </button>
+    </header>
+
+    <div id="vault-bar" class="vault-bar" hidden>
+      <select id="vault-select" class="vault-select" data-i18n-aria="vault_label" aria-label="Vault"></select>
+      <button id="vault-add" type="button" class="icon-btn" data-i18n-title="add" data-i18n-aria="add" title="Add vault" aria-label="Add vault">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+      </button>
+      <button id="vault-remove" type="button" class="icon-btn" data-i18n-title="remove" data-i18n-aria="remove" title="Remove from list" aria-label="Remove from list">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+    </div>
+
+    <div id="vault-confirm" class="confirm" role="alertdialog" hidden>
+      <span id="confirm-text" class="confirm-text"></span>
+      <div class="confirm-actions">
+        <button id="confirm-no" type="button" class="btn" data-i18n="btn_cancel">Cancel</button>
+        <button id="confirm-yes" type="button" class="btn danger" data-i18n="btn_remove">Remove</button>
+      </div>
+    </div>
+
+    <section id="empty" class="empty" hidden>
+      <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+      <p data-i18n="no_vaults">Add an Obsidian vault folder to get started.</p>
+      <button id="pick-folder" type="button" class="btn primary" data-i18n="pick_folder">Choose a vault folder…</button>
+    </section>
+
+    <section id="browser" class="browser" hidden>
+      <div class="segmented" role="tablist" aria-label="Sections">
+        <button type="button" role="tab" class="seg" data-tab="notes" aria-selected="true" data-i18n="tab_notes">Notes</button>
+        <button type="button" role="tab" class="seg" data-tab="search" aria-selected="false" data-i18n="tab_search">Search</button>
+        <button type="button" role="tab" class="seg" data-tab="graph" aria-selected="false" data-i18n="tab_graph">Graph</button>
+      </div>
+
+      <section id="tab-notes" class="tab-pane" role="tabpanel">
+        <div class="pane-toolbar">
+          <span id="notes-path" class="pane-path"></span>
+          <button id="new-note" type="button" class="icon-btn small" data-i18n-title="new_note" data-i18n-aria="new_note" title="New note" aria-label="New note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg>
+          </button>
+          <button id="new-folder" type="button" class="icon-btn small" data-i18n-title="new_folder" data-i18n-aria="new_folder" title="New folder" aria-label="New folder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+          </button>
+          <button id="refresh" type="button" class="icon-btn small" data-i18n-title="refresh" data-i18n-aria="refresh" title="Refresh" aria-label="Refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          </button>
+        </div>
+        <ul id="tree" class="tree scroll-area" role="tree"></ul>
+      </section>
+
+      <section id="tab-search" class="tab-pane" role="tabpanel" hidden>
+        <input id="search-input" type="search" class="search-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="search_placeholder" data-i18n-aria="search_placeholder" placeholder="Search notes..." aria-label="Search notes...">
+        <ul id="search-results" class="tree scroll-area"></ul>
+      </section>
+
+      <section id="tab-graph" class="tab-pane" role="tabpanel" hidden>
+        <div class="segmented small" role="radiogroup">
+          <button type="button" role="radio" class="seg" data-scope="local" aria-checked="true" data-i18n="graph_local">This note</button>
+          <button type="button" role="radio" class="seg" data-scope="global" aria-checked="false" data-i18n="graph_global">Whole vault</button>
+        </div>
+        <svg id="graph" class="graph" role="img" data-i18n-aria="tab_graph" aria-label="Graph"></svg>
+        <p id="graph-hint" class="hint"></p>
+      </section>
+    </section>
+
+    <section id="viewer" class="viewer" hidden>
+      <div class="viewer-toolbar">
+        <button id="viewer-back" type="button" class="icon-btn" data-i18n-title="back" data-i18n-aria="back" title="Back" aria-label="Back" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <h2 id="viewer-title" class="viewer-title"></h2>
+        <button id="viewer-reveal" type="button" class="icon-btn" data-i18n-title="reveal" data-i18n-aria="reveal" title="Show in Finder" aria-label="Show in Finder">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button id="viewer-open" type="button" class="icon-btn" data-i18n-title="open_in_orca" data-i18n-aria="open_in_orca" title="Open in Orca" aria-label="Open in Orca">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        </button>
+      </div>
+      <p id="viewer-path" class="viewer-path"></p>
+      <article id="viewer-body" class="viewer-body"></article>
+      <details id="links-out" class="links" open>
+        <summary><span data-i18n="links_out">Links</span><span class="count"></span></summary>
+        <ul class="tree"></ul>
+      </details>
+      <details id="links-in" class="links" open>
+        <summary><span data-i18n="links_in">Backlinks</span><span class="count"></span></summary>
+        <ul class="tree"></ul>
+      </details>
+    </section>
+
+    <p id="status" class="status" role="status"></p>
+  </main>
+
+  <div id="ctx" class="ctx" role="menu" hidden>
+    <button type="button" role="menuitem" data-kind="note" data-i18n="new_note">New note</button>
+    <button type="button" role="menuitem" data-kind="folder" data-i18n="new_folder">New folder</button>
+    <button type="button" role="menuitem" data-kind="reveal" data-i18n="reveal">Show in Finder</button>
+  </div>
+
+  <div id="help" class="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+    <div class="help-card">
+      <div class="help-head">
+        <h2 id="help-title" class="help-title" data-i18n="help_title">Help</h2>
+        <button id="help-close" type="button" class="icon-btn small" data-i18n-title="close" data-i18n-aria="close" title="Close" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <ul class="help-list">
+        <li data-i18n="help_vault"></li>
+        <li data-i18n="help_notes"></li>
+        <li data-i18n="help_context"></li>
+      </ul>
+      <p class="help-keys" data-i18n="help_keys"></p>
+    </div>
+  </div>
+  <script type="module" src="../src/panel.ts"></script>
+</body>
+</html>

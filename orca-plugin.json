@@ -1,0 +1,65 @@
+{
+  "manifestVersion": 2,
+  "id": "obsidian-for-orca",
+  "name": "Obsidian for Orca",
+  "version": "0.8.0",
+  "description": "Browse and read your Obsidian vaults from the Orca sidebar.",
+  "license": "MIT",
+  "repository": "https://github.com/vrwolf1004/orca-obsidian",
+  "author": {
+    "name": "vrwolf1004"
+  },
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "pluginApi": 1,
+  "execution": "trusted-worker",
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "obsidian",
+        "title": "Obsidian",
+        "entry": "panel/index.html"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ],
+  "icon": "docs/store/icon.png",
+  "cover": {
+    "path": "docs/store/cover.webp",
+    "alt": "Obsidian for Orca with the note graph behind the vertical tabs and a note below"
+  },
+  "screenshots": [
+    {
+      "path": "docs/store/screenshot-1.webp",
+      "alt": "Notes tab with a folder tree and the Markdown view below",
+      "caption": "Browse folders and read notes"
+    },
+    {
+      "path": "docs/store/screenshot-2.webp",
+      "alt": "Help popup listing the shortcuts",
+      "caption": "Ctrl+H help, F2 language"
+    },
+    {
+      "path": "docs/store/screenshot-3.webp",
+      "alt": "Vaults tab open over the note graph",
+      "caption": "Add and switch vaults"
+    },
+    {
+      "path": "docs/store/screenshot-4.png",
+      "alt": "What's new card listing the changes in each version over the plugin's note graph",
+      "caption": "What's new in each version"
+    }
+  ]
+}

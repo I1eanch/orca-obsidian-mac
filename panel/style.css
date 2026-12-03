@@ -1,0 +1,878 @@
+/* Боковая панель в духе macOS: шрифт SF, сегментный переключатель, строки как в Finder.
+   Цвета берутся из Canvas/CanvasText, поэтому панель следует светлой и тёмной теме Orca. */
+:root {
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  --accent: #7c5cff;
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --fill: color-mix(in srgb, CanvasText 7%, transparent);
+  --fill-hover: color-mix(in srgb, CanvasText 11%, transparent);
+  --fill-strong: color-mix(in srgb, CanvasText 18%, Canvas);
+  --border: color-mix(in srgb, CanvasText 13%, transparent);
+  --muted: color-mix(in srgb, CanvasText 55%, transparent);
+  --folder: #4fa3f7;
+  --danger: #ff5f57;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.shell {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Шапка */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.logo {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #a28bff, #6a45e8);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.3), 0 1px 2px rgba(0, 0, 0, 0.25);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Кнопки */
+.icon-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.icon-btn.small {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn.small svg {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: CanvasText;
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.btn {
+  padding: 4px 12px;
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--fill-strong);
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2);
+}
+
+.btn:active {
+  filter: brightness(0.92);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+}
+
+.btn.danger {
+  background: var(--danger);
+  border-color: transparent;
+  color: #fff;
+}
+
+/* Выбор хранилища: всплывающее меню как NSPopUpButton */
+.vault-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vault-select {
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  padding: 4px 26px 4px 9px;
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E")
+      right 7px center / 12px no-repeat,
+    var(--fill-strong);
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.2);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--danger) 40%, transparent);
+}
+
+.confirm-text {
+  font-size: 12px;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Пустое состояние */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty p {
+  margin: 0;
+}
+
+.empty-icon {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1.4;
+  color: var(--folder);
+}
+
+/* Сегментный переключатель как NSSegmentedControl */
+.segmented {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--fill);
+}
+
+.seg {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seg:hover:not([aria-selected='true'], [aria-checked='true']) {
+  background: var(--fill);
+}
+
+.seg[aria-selected='true'],
+.seg[aria-checked='true'] {
+  background: var(--fill-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--border);
+}
+
+.segmented.small {
+  align-self: center;
+}
+
+.segmented.small .seg {
+  flex: none;
+  overflow: visible;
+  padding: 2px 12px;
+  font-size: 11px;
+}
+
+.browser {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pane-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pane-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Пока открыта заметка, дерево и поиск — окно с прокруткой; высоту можно тянуть за угол. */
+.shell.has-note .scroll-area {
+  height: 34vh;
+  min-height: 120px;
+  overflow: auto;
+  resize: vertical;
+  border-radius: 6px;
+  background: var(--fill);
+  padding: 3px;
+}
+
+/* Дерево как в Finder */
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 14px;
+}
+
+.node {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.node:hover {
+  background: var(--fill);
+}
+
+.node[aria-current='true'] {
+  background: var(--accent-soft);
+}
+
+.node .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node .meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.node .ico {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+
+.folder .ico {
+  color: var(--folder);
+}
+
+.note .ico {
+  color: var(--muted);
+}
+
+/* Треугольник раскрытия */
+.chev,
+.chev-spacer {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.chev {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.chev::before {
+  content: '';
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+
+.folder[aria-expanded='true'] .chev {
+  transform: rotate(90deg);
+}
+
+.missing-link .label {
+  font-style: italic;
+  color: var(--muted);
+}
+
+.no-results {
+  padding: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.search-input {
+  width: 100%;
+  padding: 4px 9px;
+  border: 0.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.new-input {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 5px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: Canvas;
+}
+
+/* Граф */
+.graph {
+  width: 100%;
+  display: block;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.graph-edge {
+  stroke: color-mix(in srgb, CanvasText 22%, transparent);
+  stroke-width: 0.8;
+  transition: opacity 0.15s;
+}
+
+.graph-node circle {
+  stroke: Canvas;
+  stroke-width: 1;
+  transition: opacity 0.15s;
+}
+
+.graph-node circle.hit {
+  fill: transparent;
+  stroke: none;
+}
+
+.graph-node.focus circle:not(.hit) {
+  stroke: CanvasText;
+  stroke-width: 2;
+}
+
+.graph-node text {
+  font-size: 10px;
+  fill: CanvasText;
+  paint-order: stroke;
+  stroke: Canvas;
+  stroke-width: 3;
+  stroke-linejoin: round;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.graph-node.show text,
+.graph-node:hover text,
+.graph.hovering .graph-node.hi-label text {
+  opacity: 1;
+}
+
+.graph.hovering .graph-node:not(.hi) circle,
+.graph.hovering .graph-edge:not(.hi) {
+  opacity: 0.15;
+}
+
+.graph.hovering .graph-edge.hi {
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+
+.hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Заметка */
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--border);
+}
+
+.viewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.viewer-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0 4px;
+  font-size: 15px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-path {
+  margin: -4px 0 0 32px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-body {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.viewer-body > :first-child {
+  margin-top: 0;
+}
+
+.viewer-body h1,
+.viewer-body h2,
+.viewer-body h3,
+.viewer-body h4,
+.viewer-body h5,
+.viewer-body h6 {
+  margin: 14px 0 4px;
+  line-height: 1.3;
+  font-weight: 650;
+}
+
+.viewer-body h1 {
+  font-size: 19px;
+}
+
+.viewer-body h2 {
+  font-size: 16px;
+}
+
+.viewer-body h3 {
+  font-size: 14px;
+}
+
+.viewer-body h4,
+.viewer-body h5,
+.viewer-body h6 {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.viewer-body p {
+  margin: 6px 0;
+  white-space: pre-line;
+}
+
+.viewer-body ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.viewer-body li {
+  margin: 2px 0;
+}
+
+.viewer-body li.task {
+  list-style: none;
+  margin-left: -20px;
+}
+
+.viewer-body li.task input {
+  width: 13px;
+  height: 13px;
+  margin: 0 7px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+}
+
+.viewer-body pre {
+  margin: 8px 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--fill);
+  font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* Картинки из заметок: по ширине панели, пока грузятся — серая плашка */
+.viewer-body img.embed {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.viewer-body .img-missing {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.viewer-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--fill);
+  font: 0.92em ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.viewer-body .wiki {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.viewer-body .wiki:hover {
+  text-decoration: underline;
+}
+
+/* Внешняя ссылка: текст с пунктиром, адрес — во всплывающей подсказке */
+.viewer-body .mdlink:not(.wiki) {
+  text-decoration: underline dotted color-mix(in srgb, CanvasText 40%, transparent);
+}
+
+/* Цитаты и callout Obsidian */
+.viewer-body blockquote {
+  --callout: color-mix(in srgb, CanvasText 35%, transparent);
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--callout);
+  border-radius: 0 6px 6px 0;
+  color: color-mix(in srgb, CanvasText 85%, transparent);
+}
+
+.viewer-body blockquote p {
+  margin: 2px 0;
+}
+
+.viewer-body .callout {
+  --callout: var(--accent);
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--callout) 12%, transparent);
+}
+
+.viewer-body .callout-title {
+  font-weight: 600;
+  color: var(--callout);
+}
+
+.viewer-body :is(.callout-info, .callout-note, .callout-todo, .callout-abstract, .callout-summary) {
+  --callout: #3b9eff;
+}
+
+.viewer-body :is(.callout-tip, .callout-success, .callout-check, .callout-done, .callout-hint) {
+  --callout: #30c25e;
+}
+
+.viewer-body :is(.callout-warning, .callout-caution, .callout-attention, .callout-question, .callout-faq) {
+  --callout: #f0a020;
+}
+
+.viewer-body :is(.callout-danger, .callout-error, .callout-bug, .callout-failure, .callout-fail) {
+  --callout: #ff5f57;
+}
+
+.viewer-body .tag {
+  cursor: pointer;
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.viewer-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.viewer-body th,
+.viewer-body td {
+  padding: 4px 8px;
+  border: 0.5px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.viewer-body th {
+  background: var(--fill);
+  font-weight: 600;
+}
+
+/* Подсветка кода (типы токенов из highlight.ts) */
+.viewer-body .tok-comment {
+  color: #8b949e;
+  font-style: italic;
+}
+
+.viewer-body .tok-string {
+  color: #5fb760;
+}
+
+.viewer-body .tok-key {
+  color: #3b9eff;
+}
+
+.viewer-body .tok-number {
+  color: #e0912f;
+}
+
+.viewer-body .tok-keyword {
+  color: #b267e6;
+}
+
+.viewer-body .tok-constant {
+  color: #e5534b;
+}
+
+.viewer-body .tok-func {
+  color: #c69026;
+}
+
+.viewer-body .tok-type {
+  color: #2fa89a;
+}
+
+/* Ссылки и обратные ссылки */
+.links {
+  border-top: 0.5px solid var(--border);
+  padding-top: 6px;
+}
+
+.links summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  list-style: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.links summary::-webkit-details-marker {
+  display: none;
+}
+
+.links summary::before {
+  content: '';
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+}
+
+.links[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.links .count {
+  font-weight: 500;
+}
+
+.links .tree {
+  margin-top: 2px;
+}
+
+.status {
+  margin: 0;
+  min-height: 1em;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Контекстное меню как NSMenu */
+.ctx {
+  position: fixed;
+  z-index: 10;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, Canvas 88%, CanvasText);
+  border: 0.5px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.ctx button {
+  padding: 3px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+}
+
+.ctx button:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Справка */
+.help {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.help-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: Canvas;
+  border: 0.5px solid var(--border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+}
+
+.help-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.help-title {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.help-keys {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
