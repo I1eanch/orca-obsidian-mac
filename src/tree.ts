@@ -4,9 +4,12 @@ import { isAbsolute, relative, resolve } from 'node:path'
 export type Entry = { name: string; path: string; dir: boolean }
 export type RawEntry = { name: string; isDir: boolean }
 
+// Служебные имена: скрытые (.obsidian, .trash, .git) и node_modules скриптов — не часть базы.
+export const ignoredName = (name: string): boolean => name.startsWith('.') || name === 'node_modules'
+
 // 숨김 항목(.obsidian, .trash 등)은 빼고, 파일은 노트(.md)만 보인다.
 export function keepEntry(entry: RawEntry): boolean {
-  if (entry.name.startsWith('.')) return false
+  if (ignoredName(entry.name)) return false
   return entry.isDir || entry.name.toLowerCase().endsWith('.md')
 }
 

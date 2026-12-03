@@ -40,7 +40,8 @@ body {
 
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -427,6 +428,17 @@ h1 {
   display: block;
   border-radius: 8px;
   background: var(--fill);
+  touch-action: none;
+  cursor: grab;
+}
+
+.graph.dragging,
+.graph.dragging .graph-node {
+  cursor: grabbing;
+}
+
+.graph-node {
+  cursor: pointer;
 }
 
 .graph-edge {
@@ -679,9 +691,11 @@ h1 {
   --callout: #ff5f57;
 }
 
-.viewer-body .tag {
+.tag {
   cursor: pointer;
   display: inline-block;
+  border: 0;
+  font: inherit;
   padding: 0 7px;
   border-radius: 999px;
   font-size: 12px;
@@ -789,10 +803,22 @@ h1 {
 }
 
 .status {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--fill-strong);
   margin: 0;
   min-height: 1em;
   font-size: 11px;
   color: var(--muted);
+}
+
+.status:empty {
+  position: static;
+  padding: 0;
+  background: none;
 }
 
 /* Контекстное меню как NSMenu */
@@ -869,6 +895,182 @@ h1 {
   margin: 10px 0 0;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Фильтры, проверка и быстрый переход */
+.filters {
+  display: flex;
+  gap: 4px;
+}
+
+.graph-controls {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.graph-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.graph-controls input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.tree .result-meta {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.node.has-support {
+  height: auto;
+  min-height: 36px;
+  align-items: start;
+  padding-block: 3px;
+}
+
+.node .result-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.result-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+mark {
+  background: var(--accent-soft);
+  color: CanvasText;
+  border-radius: 2px;
+}
+
+.switcher-results {
+  max-height: min(320px, 50vh);
+  overflow: auto;
+  margin-top: 6px;
+}
+
+.switcher-results [aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.switcher-results .node {
+  padding-inline: 6px;
+}
+
+/* Свойства, оглавление и встраивания */
+.property-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.property-chip {
+  border-radius: 6px;
+  padding: 1px 7px;
+  background: var(--fill);
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.properties-list {
+  margin: 4px 0;
+}
+
+.properties-list div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.properties-list dt {
+  color: var(--muted);
+}
+
+.properties-list dd {
+  margin: 0;
+}
+
+.viewer-body :is(h1, h2, h3, h4, h5, h6) {
+  scroll-margin-top: 10px;
+}
+
+.viewer-body button.wiki,
+.toc-list button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.toc-list li {
+  margin-inline-start: calc(var(--heading-indent, 0) * 8px);
+}
+
+.toc-list button:hover {
+  color: var(--accent);
+}
+
+.note-embed {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 9px;
+  border: 0.5px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.embed-title {
+  font-weight: 600;
+}
+
+/* Диалоги повторяют оформление окна справки. */
+.modal {
+  width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  color: CanvasText;
+}
+
+.modal::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.modal-form,
+.modal-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.modal-form {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.modal-form textarea {
+  resize: vertical;
+}
+
+.form-feedback {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.form-feedback:empty,
+#viewer-properties:empty {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

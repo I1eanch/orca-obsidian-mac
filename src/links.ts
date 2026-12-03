@@ -1,5 +1,6 @@
 // Индекс ссылок хранилища: кто на кого ссылается через [[wikilinks]]. Без ввода-вывода,
 // поэтому проверяется node --test. Воркер читает файлы и передаёт сюда только тексты.
+import { wikiLinks } from './markdown-source.ts'
 
 /** Заметка хранилища: абсолютный путь, путь внутри хранилища через '/', текст. */
 export type NoteFile = { path: string; rel: string; text: string }
@@ -21,18 +22,17 @@ export type LinkIndex = {
 export type GraphNode = { name: string; path: string; group: string; degree: number }
 export type GraphData = { nodes: GraphNode[]; edges: [number, number][]; focus: number | null; total: number }
 
-// Встраивания вложений (![[photo.png]]) — не заметки, их не считаем ни ссылками, ни «пропавшими».
-const ATTACHMENT = /\.(png|jpe?g|gif|svg|webp|bmp|heic|pdf|mp3|mp4|m4a|wav|ogg|webm|mov|canvas|base)$/i
-const WIKI = /\[\[([^\]\n]+)\]\]/g
+// Вложения не считаем ни заметками, ни «пропавшими» ссылками.
+export const ATTACHMENT = /\.(png|jpe?g|gif|svg|webp|bmp|avif|heic|heif|ico|tiff?|pdf|zip|mp3|flac|mp4|m4a|wav|ogg|webm|mov|canvas|base|csv|txt|docx?|xlsx?|pptx?|epub)$/i
 
-const key = (s: string): string => s.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.md$/i, '').toLowerCase()
+const key = (s: string): string => s.trim().replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.md$/i, '').normalize('NFC').toLowerCase()
 const baseName = (k: string): string => k.slice(k.lastIndexOf('/') + 1)
+const cachedTargets = new WeakMap<NoteFile, string[]>()
 
 /** Цели ссылок из текста: без псевдонима (|), заголовка (#) и блока (^). */
 export function linkTargets(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(WIKI)) {
-    const target = m[1].split('|')[0].split('#')[0].trim()
+  for (const { target } of wikiLinks(text)) {
     if (target && !ATTACHMENT.test(target)) out.push(target)
   }
   return out
@@ -41,6 +41,11 @@ export function linkTargets(text: string): string[] {
 /** Имя заметки для показа: имя файла без .md. */
 export function noteName(rel: string): string {
   return baseName(rel.replace(/\\/g, '/')).replace(/\.md$/i, '')
+}
+
+export function topFolder(rel: string): string {
+  const slash = rel.search(/[/\\]/)
+  return slash > 0 ? rel.slice(0, slash) : ''
 }
 
 export function buildIndex(files: NoteFile[]): LinkIndex {
@@ -64,9 +69,15 @@ export function buildIndex(files: NoteFile[]): LinkIndex {
   }
   const adjSets = files.map(() => new Set<number>())
   files.forEach((f, i) => {
+    let targets = cachedTargets.get(f)
+    if (!targets) {
+      targets = linkTargets(f.text)
+      cachedTargets.set(f, targets)
+    }
+    if (!targets.length) return
     const seen = new Set<number>()
     const lost = new Set<string>()
-    for (const target of linkTargets(f.text)) {
+    for (const target of targets) {
       const j = resolveTarget(index, target)
       if (j === undefined) lost.add(target)
       else if (j !== i && !seen.has(j)) {
@@ -90,7 +101,7 @@ export function resolveTarget(index: Pick<LinkIndex, 'byPath' | 'byName'>, targe
   return index.byPath.get(k) ?? index.byName.get(baseName(k))
 }
 
-function graphOf(index: LinkIndex, picked: number[], focus: number | null): GraphData {
+function graphOf(index: LinkIndex, picked: number[], focus: number | null, degree: number[]): GraphData {
   const local = new Map(picked.map((g, l) => [g, l]))
   const edges: [number, number][] = []
   picked.forEach((g, l) => {
@@ -100,32 +111,70 @@ function graphOf(index: LinkIndex, picked: number[], focus: number | null): Grap
     }
   })
   const nodes = picked.map((g) => {
-    const rel = index.files[g].rel.replace(/\\/g, '/')
-    const slash = rel.indexOf('/')
+    const rel = index.files[g].rel
     return {
       name: noteName(rel),
       path: index.files[g].path,
-      group: slash > 0 ? rel.slice(0, slash) : '',
-      degree: index.adj[g].length
+      group: topFolder(rel),
+      degree: degree[g]
     }
   })
   return { nodes, edges, focus: focus === null ? null : (local.get(focus) ?? null), total: index.files.length }
 }
 
-const byDegree = (index: LinkIndex) => (a: number, b: number) => index.adj[b].length - index.adj[a].length || a - b
-
-/** Общий граф: самые связанные заметки (без одиночек), не больше limit. */
-export function globalGraph(index: LinkIndex, limit: number): GraphData {
-  const picked = index.files
-    .map((_, i) => i)
-    .filter((i) => index.adj[i].length > 0)
-    .sort(byDegree(index))
-    .slice(0, limit)
-  return graphOf(index, picked, null)
+function graphDegrees(index: LinkIndex, allowed: boolean[]): number[] {
+  return index.adj.map((neighbors, i) => {
+    if (!allowed[i]) return 0
+    let degree = 0
+    for (const neighbor of neighbors) if (allowed[neighbor]) degree++
+    return degree
+  })
 }
 
-/** Локальный граф: заметка и её соседи (ссылки и обратные ссылки), самые связанные первыми. */
-export function localGraph(index: LinkIndex, focus: number, limit: number): GraphData {
-  const neighbors = [...index.adj[focus]].sort(byDegree(index)).slice(0, Math.max(0, limit - 1))
-  return graphOf(index, [focus, ...neighbors], focus)
+const byDegree = (degree: number[]) => (a: number, b: number) => degree[b] - degree[a] || a - b
+const isHub = (file: NoteFile): boolean => noteName(file.rel).startsWith('_')
+
+/** Общий граф: самые связанные заметки (без одиночек), не больше limit. */
+export function globalGraph(index: LinkIndex, limit: number, { folder, hideHubs }: {
+  folder?: string | null
+  hideHubs?: boolean
+} = {}): GraphData {
+  const allowed = index.files.map((file) =>
+    (folder == null || topFolder(file.rel) === folder) && (!hideHubs || !isHub(file))
+  )
+  const degree = graphDegrees(index, allowed)
+  const picked = index.files
+    .map((_, i) => i)
+    .filter((i) => degree[i] > 0)
+    .sort(byDegree(degree))
+    .slice(0, limit)
+  return graphOf(index, picked, null, degree)
+}
+
+/** Сначала ближайшие соседи, затем их соседи; внутри слоя — по числу связей. */
+export function localGraph(index: LinkIndex, focus: number, limit: number, { depth = 1, hideHubs }: {
+  depth?: 1 | 2
+  hideHubs?: boolean
+} = {}): GraphData {
+  const allowed = index.files.map((file, i) => i === focus || !hideHubs || !isHub(file))
+  const degree = graphDegrees(index, allowed)
+  const compare = byDegree(degree)
+  const picked = [focus]
+  const seen = new Set(picked)
+  let layer = picked
+  for (let distance = 0; distance < depth && picked.length < limit; distance++) {
+    const next: number[] = []
+    for (const node of layer) {
+      for (const neighbor of index.adj[node]) {
+        if (!allowed[neighbor] || seen.has(neighbor)) continue
+        seen.add(neighbor)
+        next.push(neighbor)
+      }
+    }
+    if (!next.length) break
+    next.sort(compare)
+    layer = next.slice(0, limit - picked.length)
+    picked.push(...layer)
+  }
+  return graphOf(index, picked, focus, degree)
 }

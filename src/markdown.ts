@@ -1,18 +1,18 @@
-// 읽기 전용 Markdown 파서. 제목, 문단(줄바꿈 유지), 목록(번호·체크박스 포함), 코드 블록,
-// 굵게, 기울임, 인라인 코드, [[위키링크]]를 다룬다. 외부 라이브러리를 쓰지 않는다.
-// 결과는 텍스트 조각이라서 패널이 HTML 로 해석하지 않는다.
+// Парсер Markdown: возвращает текстовые фрагменты, которые панель не интерпретирует как HTML.
 
 export type Inline =
   | { kind: 'text' | 'strong' | 'em' | 'code' | 'wiki' | 'tag'; text: string }
   | { kind: 'link'; text: string; href: string }
+  | { kind: 'embed'; target: string; label: string }
   // Картинка: ![[файл.png|300]] (wiki: true) или ![подпись|300](путь). width — ширина в px из «|300».
   | { kind: 'image'; src: string; alt: string; width: number | null; wiki: boolean }
 
 /** Форматы, которые показывает Chromium; HEIC и прочие остаются ссылкой. */
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i
 export type Block =
-  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'heading'; level: number; text: string; anchor: string; id: string }
   | { kind: 'paragraph'; text: string }
+  | Extract<Inline, { kind: 'embed' }>
   | { kind: 'list'; items: ListItem[] }
   | { kind: 'code'; lang: string; text: string }
   | { kind: 'table'; header: string[]; rows: string[][] }
@@ -30,8 +30,8 @@ function isSeparator(line: string): boolean {
   const row = cells(line)
   return row.length > 0 && row.every((c) => /^:?-{3,}:?$/.test(c))
 }
-// checked: 체크박스 항목이면 true/false, 일반 항목이면 null
-export type ListItem = { text: string; checked: boolean | null }
+// Номер и исходный текст строки нужны для безопасной записи чекбокса.
+export type ListItem = { text: string; checked: boolean | null; line: number; source: string }
 
 const INLINE = /\[\[([^\]]+)\]\]|\*\*([^*]+)\*\*|\*([^*\n]+)\*|`([^`]+)`|(?<=^|\s)#([\p{L}\p{N}_/-]+)|\[([^\]\n]+)\]\(([^)\s]+)\)|!\[\[([^\]]+)\]\]|!\[([^\]\n]*)\]\(([^)\s]+)\)/gu
 
@@ -53,10 +53,10 @@ export function parseInline(text: string): Inline[] {
     else if (m[5] !== undefined) out.push({ kind: 'tag', text: `#${m[5]}` })
     else if (m[6] !== undefined) out.push({ kind: 'link', text: m[6], href: m[7] ?? '' })
     else if (m[8] !== undefined) {
-      // ![[…]] встраивает картинку; встроенная заметка (![[Заметка]]) остаётся обычной ссылкой.
-      const target = m[8].split('|')[0].trim()
+      const [name, alias] = m[8].split('|', 2)
+      const target = name.trim()
       if (IMAGE_EXT.test(target)) out.push({ kind: 'image', src: target, alt: target, width: sizeSuffix(m[8]).width, wiki: true })
-      else out.push({ kind: 'wiki', text: m[8] })
+      else out.push({ kind: 'embed', target, label: alias?.trim() || target })
     } else if (m[10] !== undefined) {
       const { label, width } = sizeSuffix(m[9] ?? '')
       out.push({ kind: 'image', src: m[10], alt: label, width, wiki: false })
@@ -67,20 +67,86 @@ export function parseInline(text: string): Inline[] {
   return out
 }
 
-// [ ] 와 [x] 는 체크 상태로 뽑는다.
-function listItem(text: string): ListItem {
-  if (/^\[ \]\s/.test(text)) return { text: text.slice(4), checked: false }
-  if (/^\[[xX]\]\s/.test(text)) return { text: text.slice(4), checked: true }
-  return { text, checked: null }
+function listItem(text: string, line: number, source: string): ListItem {
+  const task = /^\[([ xX])\](?:[ \t]+|$)/.exec(text)
+  return { text: task ? text.slice(task[0].length) : text, checked: task ? task[1] !== ' ' : null, line, source }
+}
+
+export type Properties = Record<string, string | string[]>
+
+function frontmatterRange(text: string): { start: number; end: number; body: number } | null {
+  const start = /^\uFEFF?---[ \t]*\r?\n/.exec(text)?.[0].length
+  if (!start) return null
+  const close = /^---[ \t]*(?:\r?\n|$)/gm
+  close.lastIndex = start
+  const match = close.exec(text)
+  return match ? { start, end: match.index, body: close.lastIndex } : null
+}
+
+function scalar(raw: string): string {
+  const value = raw.trim()
+  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replaceAll("''", "'")
+  if (value.startsWith('"') && value.endsWith('"')) {
+    return value.slice(1, -1).replace(/\\(["\\nrt])/g, (_, char: string) =>
+      char === 'n' ? '\n' : char === 'r' ? '\r' : char === 't' ? '\t' : char)
+  }
+  return value
+}
+
+function flowList(raw: string): string[] {
+  const values: string[] = []
+  let start = 0
+  let quote = ''
+  for (let i = 0; i <= raw.length; i++) {
+    const char = raw[i]
+    if (quote) {
+      if (quote === '"' && char === '\\') i++
+      else if (quote === "'" && char === "'" && raw[i + 1] === "'") i++
+      else if (char === quote) quote = ''
+    } else if ((char === "'" || char === '"') && !raw.slice(start, i).trim()) quote = char
+    else if (char === ',' || i === raw.length) {
+      const value = raw.slice(start, i).trim()
+      if (value) values.push(scalar(value))
+      start = i + 1
+    }
+  }
+  return values
+}
+
+export function parseFrontmatter(text: string): { props: Properties; body: string } {
+  const range = frontmatterRange(text)
+  if (!range) return { props: {}, body: text }
+  const props = new Map<string, string | string[]>()
+  let pending: string | null = null
+  for (const line of text.slice(range.start, range.end).split(/\r?\n/)) {
+    if (/^\s*(?:#|$)/.test(line)) continue
+    const item = /^\s*-\s+(.*)$/.exec(line)
+    if (item && pending !== null) {
+      const list = props.get(pending)
+      if (Array.isArray(list)) list.push(scalar(item[1]))
+      else props.set(pending, [scalar(item[1])])
+      continue
+    }
+    const field = /^([^\s:#][^:]*):\s*(.*)$/.exec(line)
+    pending = null
+    if (!field) continue
+    const key = scalar(field[1])
+    const raw = field[2].trim()
+    props.set(key, raw.startsWith('[') && raw.endsWith(']') ? flowList(raw.slice(1, -1)) : scalar(raw))
+    if (!raw) pending = key
+  }
+  return { props: Object.fromEntries(props), body: text.slice(range.body) }
+}
+
+export function headingAnchor(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(/\s+/g, '')
 }
 
 export function parseBlocks(source: string): Block[] {
-  let lines = source.replace(/\r\n/g, '\n').split('\n')
-  // 맨 앞의 YAML 머리말(---)은 본문이 아니므로 건너뛴다.
-  if (lines[0] === '---') {
-    const end = lines.indexOf('---', 1)
-    if (end > 0) lines = lines.slice(end + 1)
-  }
+  const start = frontmatterRange(source)?.body ?? 0
+  const lineOffset = start ? (source.slice(0, start).match(/\n/g)?.length ?? 0) : 0
+  const lines = source.slice(start).split(/\r?\n/)
+  const headingIds = new Set<string>()
 
   const blocks: Block[] = []
   let para: string[] = []
@@ -137,17 +203,41 @@ export function parseBlocks(source: string): Block[] {
       blocks.push({ kind: 'table', header: rows[0], rows: rows.slice(1) })
       continue
     }
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
-    const item = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(line)
-    if (heading) {
+    const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*$/.exec(line)
+    const item = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/.exec(line)
+    const underline = !heading && !item && /^\s{0,3}[^#>\s]/.test(line)
+      ? /^ {0,3}(=+|-+)[ \t]*$/.exec(lines[i + 1] ?? '')
+      : null
+    if (heading || underline) {
       flush()
-      blocks.push({ kind: 'heading', level: heading[1].length, text: heading[2] })
+      const text = heading ? heading[2].replace(/\s+#+$/, '') : line.trim()
+      const label = parseInline(text).map((part) =>
+        part.kind === 'embed' ? part.label : part.kind === 'image' ? part.alt
+          : part.kind === 'wiki' ? (part.text.split('|')[1] ?? part.text).trim() : part.text
+      ).join('')
+      const anchor = headingAnchor(label)
+      const base = `heading-${anchor || 'section'}`
+      let id = base
+      for (let n = 2; headingIds.has(id); n++) id = `${base}-${n}`
+      headingIds.add(id)
+      const level = heading ? heading[1].length : underline?.[1][0] === '=' ? 1 : 2
+      blocks.push({ kind: 'heading', level, text, anchor, id })
+      if (underline) i++
     } else if (item) {
       if (para.length) flush()
       list = list ?? []
-      list.push(listItem(item[1]))
+      list.push(listItem(item[1], lineOffset + i + 1, line))
     } else if (line.trim() === '') {
       flush()
+    } else if (/^\s*!\[\[[^\]]+\]\]\s*$/.test(line)) {
+      const part = parseInline(line.trim())[0]
+      if (part?.kind === 'embed') {
+        flush()
+        blocks.push(part)
+      } else {
+        if (list) flush()
+        para.push(line.trim())
+      }
     } else {
       if (list) flush()
       para.push(line.trim())

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildIndex, globalGraph, linkTargets, localGraph, resolveTarget, type NoteFile } from '../src/links.ts'
+import { buildIndex, globalGraph, linkTargets, localGraph, resolveTarget, type GraphData, type NoteFile } from '../src/links.ts'
 
 const note = (rel: string, text = ''): NoteFile => ({ path: `/v/${rel}`, rel, text })
 
@@ -9,6 +9,11 @@ test('цели ссылок: без подписи, раздела и вложе
     linkTargets('[[План|подпись]] [[Идея#Раздел]] ![[фото.png]] ![[Схема.excalidraw]] [[Релиз v1.2]] [[#локальный]]'),
     ['План', 'Идея', 'Схема.excalidraw', 'Релиз v1.2']
   )
+})
+
+test('wikilinks внутри кода не создают связи', () => {
+  const source = '[[A]] `[[inline]]` ``x ` [[long]]``\n```md\n[[fenced]]\n```\n[[B\\|подпись]]'
+  assert.deepEqual(linkTargets(source), ['A', 'B'])
 })
 
 test('разрешение как в Obsidian: путь, затем имя с самым коротким путём, регистр не важен', () => {
@@ -62,4 +67,31 @@ test('локальный граф: заметка в центре, соседи 
   assert.equal(graph.nodes[0].group, 'Work')
   for (const [a, b] of graph.edges) assert.ok(a < graph.nodes.length && b < graph.nodes.length)
   assert.equal(graph.edges.length, 2)
+})
+
+test('локальный граф: на глубине 2 ближние идут перед дальними, скрытые хабы не соединяют', () => {
+  const index = buildIndex([
+    note('_center.md', '[[near]] [[_bridge]]'),
+    note('near.md', '[[far]]'),
+    note('_bridge.md', '[[hidden]]'),
+    note('far.md', '[[third]]'),
+    note('hidden.md'),
+    note('third.md'),
+  ])
+  const names = (graph: GraphData) => graph.nodes.map(({ name }) => name)
+  assert.deepEqual(names(localGraph(index, 0, 10, { depth: 2, hideHubs: true })), ['_center', 'near', 'far'])
+  assert.deepEqual(names(localGraph(index, 0, 2, { depth: 2, hideHubs: true })), ['_center', 'near'])
+})
+
+test('общий граф: папка и скрытые хабы ограничивают граф вместе с его связями', () => {
+  const index = buildIndex([
+    note('Work/_index.md', '[[isolated]] [[b]]'),
+    note('Work/isolated.md', '[[Home/a]]'),
+    note('Home/a.md'),
+    note('Work/b.md', '[[Work/Sub/c]]'),
+    note('Work/Sub/c.md'),
+  ])
+  const graph = globalGraph(index, 10, { folder: 'Work', hideHubs: true })
+  assert.deepEqual(graph.nodes.map(({ name, degree }) => [name, degree]), [['b', 1], ['c', 1]])
+  assert.deepEqual(graph.edges, [[0, 1]])
 })

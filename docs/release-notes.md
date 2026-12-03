@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.9.0
+
+- Live updates: the worker watches the vault and updates its index per changed file; the panel refreshes the tree, open note, links, search, graph and Problems.
+- Move / rename a note or image with link rewriting (relative paths in the note and in notes pointing to it, `[[path]]` links).
+- Problems tab: broken image paths, `![[image]]` embeds, broken `[[links]]`, notes without links.
+- Capture to Inbox, Today (daily note), quick open ⌘O / ⌘P.
+- Search snippets with highlighting; filters by folder, tag and status.
+- Clickable checkboxes, `![[Note]]` / `![[Note#Section]]` embeds, `[[note#section]]` scrolling, front matter chips, table of contents.
+- Graph: depth 2, folder filter, hidden service hubs, wheel zoom, drag pan, reset.
+- `node_modules` folders are no longer part of the vault index.
+- Tests: a happy-dom test of the panel next to the unit tests.
+
 ## 0.8.0
 
 - Images in notes: `![[photo.png]]`, `![[photo.png|300]]` and `![alt](path)` are shown, found the way Obsidian finds them (next to the note, from the vault root, then by file name anywhere in the vault). Large images arrive in parts.
