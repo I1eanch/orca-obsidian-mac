@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
+import { ignoredWikiRanges, matchesHealthGlob, readHealthSettings } from './health-settings.ts'
 import { ATTACHMENT, noteName, resolveTarget, type LinkIndex } from './links.ts'
 import { IMAGE_EXT } from './markdown.ts'
 import { frontmatter, maskCode, sourceLinks } from './markdown-source.ts'
@@ -8,6 +9,7 @@ import { isInside } from './tree.ts'
 import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
 
 export function vaultHealth(root: string, index: LinkIndex): Output<'vault.health'> {
+  const { orphanIgnore, linkIgnoreFiles, linkIgnoreFrontmatter } = readHealthSettings(root)
   const issues: HealthIssue[] = []
   const existing = new Map<string, boolean>()
   const byPath = new Map(index.files.map(({ path }, i) => [pathKey(path), i]))
@@ -28,17 +30,25 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
     return found
   }
   const linked = index.adj.map((neighbors) => neighbors.length > 0)
-  index.files.forEach(({ path, text }, i) => {
+  index.files.forEach(({ path, rel, text }, i) => {
+    const ignoreBroken = matchesHealthGlob(linkIgnoreFiles, rel)
+    const ignored = ignoredWikiRanges(text, linkIgnoreFrontmatter)
+    let ignoredAt = 0
     let line = 0
     let nextLine = 0
     for (const link of sourceLinks(text)) {
       let kind: HealthIssue['kind'] | undefined
       let target = link.target
+      const template = target.includes('{{') || target.includes('<%')
       if (link.kind === 'wiki') {
+        while (ignoredAt < ignored.length && link.at >= ignored[ignoredAt][1]) ignoredAt++
+        if (ignoredAt < ignored.length && link.at >= ignored[ignoredAt][0]) continue
         if (link.image && (IMAGE_EXT.test(target) || /\.(heic|heif|ico|tiff?)$/i.test(target))) kind = 'wiki-image'
-        else if (target && !ATTACHMENT.test(target) && resolveTarget(index, target) === undefined) kind = 'broken-link'
+        else if (!ignoreBroken && !template && target && !ATTACHMENT.test(target) &&
+          resolveTarget(index, target) === undefined) kind = 'broken-link'
         target = link.raw
       } else {
+        if (link.image ? ignoreBroken : template) continue
         const resolved = relativeTarget(path, target)
         if (!resolved) continue
         if (!link.image && !NOTE_EXT.test(resolved.path)) continue
@@ -52,8 +62,8 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
             found = other !== undefined || hasFile(rootTarget.path)
           }
         }
-        if (!found) kind = link.image ? 'broken-image' : 'broken-link'
-        else if (!link.image && other !== undefined && other !== i) linked[other] = linked[i] = true
+        if (!found && !ignoreBroken) kind = link.image ? 'broken-image' : 'broken-link'
+        if (!link.image && other !== undefined && other !== i) linked[other] = linked[i] = true
       }
       if (!kind) continue
       while (nextLine >= 0 && nextLine <= link.at) {
@@ -65,7 +75,8 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
     }
   })
   index.files.forEach(({ path, rel }, i) => {
-    if (!linked[i] && !rel.startsWith('Ежедневник/') && !rel.split('/').some((segment) => segment.startsWith('_'))) {
+    if (!linked[i] && !rel.startsWith('Ежедневник/') && !rel.split('/').some((segment) => segment.startsWith('_')) &&
+      !matchesHealthGlob(orphanIgnore, rel)) {
       issues.push({ kind: 'orphan', note: path, line: 0, target: '' })
     }
   })

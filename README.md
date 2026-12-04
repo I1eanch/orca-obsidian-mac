@@ -32,6 +32,26 @@ Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sideba
 - **Help**: the `?` button or **⌃H**.
 - **Release notes**: see [docs/release-notes.md](docs/release-notes.md).
 
+## Health check settings
+
+Add an optional `.orca-obsidian.json` in the vault root to customize the Problems tab:
+
+```json
+{
+  "health": {
+    "orphanIgnore": ["Plans/**", "*.md"],
+    "linkIgnoreFrontmatter": ["related", "source"],
+    "linkIgnoreFiles": ["Память/Health_Report_*.md"]
+  }
+}
+```
+
+- `orphanIgnore` excludes matching notes from the orphan check.
+- `linkIgnoreFrontmatter` skips wikilinks in the named frontmatter properties, including lists.
+- `linkIgnoreFiles` suppresses broken-link and broken-image reports in matching notes without removing valid connections.
+
+Patterns use vault-relative paths with `/`: `*` matches within one segment, `?` matches one character, and a `**` segment matches zero or more segments. A pattern without `/`, such as `*.md`, matches only root files. The plugin rereads the file on each health check and reports invalid JSON.
+
 ## Requirements
 
 - Orca 1.4.248 or later

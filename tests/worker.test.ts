@@ -251,12 +251,27 @@ test('embed возвращает точный срез раздела с вло�
   assert.equal(request('vault.embed', { from, target: 'Длинная#Короткая часть' }).text, '# Короткая часть\nПодходит\n')
 })
 
+async function waitForWatcher(events: EventEmitter, probe: string) {
+  // FSEvents может пропустить запись сразу после watch; ждём подтверждение от самого watcher.
+  let writes = 0
+  const observed = once(events, 'vault.changed', { signal: AbortSignal.timeout(2_800) })
+  const tick = setInterval(() => writeFileSync(probe, String(++writes)), 450)
+  try {
+    const [changed] = await observed as [Events['vault.changed']]
+    assert.ok(changed.paths.includes(probe), 'watcher startup probe')
+  } finally {
+    clearInterval(tick)
+  }
+}
+
 test('watch сообщает изменённый путь и обновляет поиск без учёта скрытых файлов', async (t) => {
   const { root, put, request, events } = fixture(t)
   const path = put('Папка/Заметка.md', 'старый текст')
   const hidden = put('.obsidian/Приватное.md', 'закрытый текст')
+  const probe = put('Папка/_WatchProbe.md')
   request('vault.list', {})
   assert.equal(request('vault.search', { query: 'старый текст' }).results[0].path, path)
+  await waitForWatcher(events, probe)
   const abort = new AbortController()
   // Предохранитель для реального fs.watch: ждём событие, а не фиксированную паузу.
   const timeout = setTimeout(() => abort.abort(), 3_000)
@@ -372,29 +387,41 @@ test('ошибка чтения одной заметки не останавл�
   const { put, request, events } = fixture(t)
   const failing = put('Сбой.md', 'текст до сбоя')
   const good = put('Обновляемая.md', 'старая версия')
-  request('vault.search', { query: 'старая версия' })
+  // Порядок двух событий и ошибки фиксируем; системный fs.watch покрыт отдельно.
+  const watcher = Object.assign(new EventEmitter(), { close: () => { watcher.removeAllListeners() } })
+  const watch = t.mock.method(fs, 'watch', (_path, _options, listener) => {
+    watcher.on('change', listener)
+    return watcher as unknown as fs.FSWatcher
+  })
   const read = fs.readFileSync
-  const original = t.mock.method(fs, 'readFileSync', (path, ...args) => {
-    if (path === failing) throw Object.assign(new Error('test file temporarily inaccessible'), { code: 'EACCES' })
+  let rejectRead = false
+  const readFault = t.mock.method(fs, 'readFileSync', (path, ...args) => {
+    if (rejectRead && path === failing) throw Object.assign(new Error('test file temporarily inaccessible'), { code: 'EACCES' })
     return Reflect.apply(read, fs, [path, ...args])
   })
   syncBuiltinESMExports()
   t.after(() => {
-    original.mock.restore()
+    watch.mock.restore()
+    readFault.mock.restore()
     syncBuiltinESMExports()
   })
+  request('vault.search', { query: 'старая версия' })
+  rejectRead = true
   const controller = new AbortController()
-  // Системный watcher и таймер debounce не держат event loop.
+  // Таймер debounce не держит event loop.
   const limit = setTimeout(() => controller.abort(), 3_000)
   t.after(() => clearTimeout(limit))
   const signal = controller.signal
   const changed = once(events, 'vault.changed', { signal })
   writeFileSync(failing, 'не прочитать')
   writeFileSync(good, 'доступное обновление')
+  watcher.emit('change', 'change', basename(failing))
+  watcher.emit('change', 'change', basename(good))
   await changed
   assert.equal(request('vault.search', { query: 'доступное обновление' }).results[0]?.path, good)
   const changedAgain = once(events, 'vault.changed', { signal })
   writeFileSync(good, 'ещё версия')
+  watcher.emit('change', 'change', basename(good))
   await changedAgain
   assert.equal(request('vault.search', { query: 'ещё версия' }).results[0]?.path, good)
 })
@@ -402,7 +429,9 @@ test('ошибка чтения одной заметки не останавл�
 test('непрерывная запись не откладывает событие watch дольше двух секунд', async (t) => {
   const { put, request, events } = fixture(t)
   const path = put('Поток.md', 'начало')
+  const probe = put('_WatchProbe.md')
   request('vault.search', { query: 'начало' })
+  await waitForWatcher(events, probe)
   // Реальные таймеры нужны для серии событий fs.watch и верхней границы debounce.
   const changed = once(events, 'vault.changed', { signal: AbortSignal.timeout(2_800) })
   let revision = 0
@@ -421,4 +450,66 @@ test('health помечает битый относительный Markdown-п�
   assert.deepEqual(request('vault.health', {}).issues, [
     { kind: 'broken-link', note, line: 2, target: 'нет.md#Секция' },
   ])
+})
+
+test('health применяет orphanIgnore только к совпавшим путям, включая вложенные папки', (t) => {
+  const { put, request } = fixture(t)
+  put('.orca-obsidian.json', JSON.stringify({ health: { orphanIgnore: ['Plans/**', '*.md', 'Память/Health_Report_?.md', 'Ревью/**/Отчёт.md'] } }))
+  put('Plans/Рядом.md')
+  put('Plans/Далеко/Рядом.md')
+  put('Корень.md')
+  put('Память/Health_Report_1.md')
+  put('Ревью/Отчёт.md')
+  put('Ревью/Подпапка/Отчёт.md')
+  put('Ежедневник/2026-12-03.md')
+  put('Архив/_Закрыто/Служебная.md')
+  const notMatched = [
+    put('PlansOld/Заметка.md'),
+    put('Память/Health_Report_12.md'),
+    put('Память/Глубже/Health_Report_1.md'),
+    put('Ревью/Подпапка/Другой.md'),
+  ]
+  const orphans = request('vault.health', {}).issues.filter(({ kind }) => kind === 'orphan')
+  assert.deepEqual(new Set(orphans.map(({ note }) => note)), new Set(notMatched))
+})
+
+test('health перечитывает linkIgnoreFiles и не теряет реальные Markdown-связи', (t) => {
+  const { put, request } = fixture(t)
+  const ignored = put('Память/Health_Report_test.md', '[[Нет]]\n[существует](../Цель.md)\n![](нет.png)')
+  const checked = put('Память/Глубже/Health_Report_test.md', '[[Нужно найти]]\n[[Цель]]')
+  put('Цель.md')
+  const config = put('.orca-obsidian.json', '{"health":{"linkIgnoreFiles":["Память/Health_Report_*.md"]}}')
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'broken-link', note: checked, line: 1, target: 'Нужно найти' },
+  ])
+  writeFileSync(config, '{}')
+  const issues = request('vault.health', {}).issues.filter(({ note }) => note === ignored)
+  assert.deepEqual(issues.map(({ kind, line }) => [kind, line]), [['broken-link', 1], ['broken-image', 3]])
+})
+
+test('health пропускает только указанные значения frontmatter: скаляр и оба вида списка', (t) => {
+  const { put, request } = fixture(t)
+  const note = put('_Разбор.md', [
+    '---', '"source note": "[[Скаляр]]"', 'inline: ["[[Массив]]", "[[Ещё один]]"]', 'related:',
+    '  - "[[Список]]"', 'unindented:', '- "[[Список без отступа]]"', 'checked: "[[Проверить YAML]]"', '---',
+    'related: [[Проверить тело]]',
+  ].join('\r\n'))
+  put('.orca-obsidian.json', JSON.stringify({ health: { linkIgnoreFrontmatter: ['source note', 'inline', 'related', 'unindented'] } }))
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'broken-link', note, line: 8, target: 'Проверить YAML' },
+    { kind: 'broken-link', note, line: 10, target: 'Проверить тело' },
+  ])
+})
+
+test('health не считает цели шаблонов битыми ссылками даже без настроек', (t) => {
+  const { put, request } = fixture(t)
+  const note = put('_Template.md', '[[{{date:YYYY-MM-DD}}]] [[Daily/<% tp.date.now() %>]]\n[Шаблон](./{{date}}.md)\n[[Реально нет]]')
+  assert.deepEqual(request('vault.health', {}).issues, [{ kind: 'broken-link', note, line: 3, target: 'Реально нет' }])
+})
+
+test('health возвращает понятную ошибку при невалидном JSON', (t) => {
+  const { put, request } = fixture(t)
+  put('Документ.md')
+  put('.orca-obsidian.json', '{"health":')
+  assert.throws(() => request('vault.health', {}), { code: 'invalid_params', message: /\.orca-obsidian\.json.*invalid JSON/i })
 })
