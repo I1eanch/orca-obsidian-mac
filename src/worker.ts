@@ -12,15 +12,13 @@ import { captureNote, createEntry, dailyNote, graphTabState, moveFile, toggleTas
 import { noteFacets, switchNotes } from './search.ts'
 import { dailyMonth, fromTemplate, listTemplates } from './vault-collections.ts'
 import { findMentions, linkMention } from './mentions.ts'
+import { checkAgent, scheduleSync, syncAutomation, syncCron, type AutomationHost } from './sync-automation.ts'
+import { syncPrompt, VaultSync } from './vault-sync.ts'
 import type { AgentKind, Events, Input, Output, RequestName } from './protocol.ts'
 
 type PanelContext = { panel: { id: string } }
 type RootRequest = Exclude<RequestName, 'vault.pickFolder'>
 type Workspace = { id: string; path: string; hostId: string | null }
-
-const INBOX_AGENTS = {
-  claude: true, codex: true, omp: true, hermes: true, gemini: true, opencode: true, cursor: true, copilot: true,
-} satisfies Record<AgentKind, true>
 
 const MAX_RESPONSE_BYTES = 1024 * 1024
 const GLOBAL_GRAPH_LIMIT = 150
@@ -72,7 +70,7 @@ export default function activate(orca: {
     handle(name: string, handler: (input: never, ctx: PanelContext) => unknown): unknown
     post(event: string, payload: unknown, options?: { panel?: string }): void
   }
-  host: {
+  host: AutomationHost & {
     call(method: 'workspace.list', params: Record<string, never>): Promise<{ workspaces: Workspace[] }>
     call(method: 'workspace.open', params: { workspaceId: string }): Promise<unknown>
     call(method: 'editor.open', params: { workspaceId: string; path: string }): Promise<unknown>
@@ -81,6 +79,7 @@ export default function activate(orca: {
   }
 }): void {
   const vaults = new Map<string, VaultCache>()
+  const sync = new VaultSync()
   const post = <K extends keyof Events>(event: K, payload: Events[K], options?: { panel?: string }) =>
     orca.panels.post(event, payload, options)
   let activeInbox: string | undefined
@@ -188,7 +187,7 @@ export default function activate(orca: {
   })
 
   rooted('vault.processInbox', async ({ agent }, { root }) => {
-    if (!Object.hasOwn(INBOX_AGENTS, agent)) throw vaultError('invalid_params', 'unknown agent')
+    checkAgent(agent)
     const workspace = await containingWorkspace(root)
     const folder = relative(workspace.path, root)
     const context = folder ? `Работай в папке хранилища ${JSON.stringify(folder)} относительно workspace.\n` : ''
@@ -198,6 +197,22 @@ export default function activate(orca: {
       'Оформляй картинки в формате из гайда. В конце коротко отчитайся о результате.'
     const { terminalId } = await orca.host.call('agent.launch', { workspaceId: workspace.id, agent, prompt })
     return { terminalId }
+  })
+
+  rooted('vault.syncStatus', async (input, { root }) => {
+    const status = await sync.status(root, input.fetch === true)
+    return { ...status, automation: await syncAutomation(orca.host, root) }
+  })
+  rooted('vault.syncNow', (_, { root }) => sync.run(root))
+  rooted('vault.syncResolve', async ({ agent }, { root }) => {
+    checkAgent(agent)
+    const workspace = await containingWorkspace(root)
+    return orca.host.call('agent.launch', { workspaceId: workspace.id, agent, prompt: syncPrompt(root) })
+  })
+  rooted('vault.syncSchedule', async (input, { root }) => {
+    const cron = syncCron(input)
+    const workspace = await containingWorkspace(root)
+    return scheduleSync(orca.host, root, workspace.id, input, cron)
   })
 
   rooted('vault.search', (input, cache) => ({ results: cache.search.search(input) }))

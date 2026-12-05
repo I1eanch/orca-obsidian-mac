@@ -23,6 +23,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2l3.4-7.1A2 2 0 0 1 7.2 4h9.6a2 2 0 0 1 1.8.9L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6"/></svg>
         <span id="inbox-badge" class="inbox-badge" aria-hidden="true" hidden></span>
       </button>
+      <button id="sync-open" type="button" class="icon-btn sync-open" data-i18n-title="sync" data-i18n-aria="sync" aria-label="Sync" aria-haspopup="dialog" aria-controls="sync-dialog" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16a5 5 0 1 1 1.3-9.8 7 7 0 0 1 13 5.8"/><path d="M10 17h11m-3-3 3 3-3 3m-4 1h-4m3-3-3 3 3 3"/></svg>
+        <span id="sync-indicator" class="sync-indicator" aria-hidden="true" hidden></span>
+      </button>
       <button id="daily-open" type="button" class="icon-btn" data-i18n-title="daily" data-i18n-aria="daily" title="Today" aria-label="Today" aria-controls="daily-popover" aria-expanded="false" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4m8-4v4M3 10h18"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M12 14v4m-2-2h4"/></svg>
       </button>
@@ -213,6 +217,64 @@
       <button id="inbox-process" type="button" class="btn primary" data-i18n="inbox_process">Process with agent</button>
     </div>
     <p id="inbox-feedback" class="form-feedback" role="status"></p>
+  </dialog>
+
+  <dialog id="sync-dialog" class="modal help-card" aria-labelledby="sync-title">
+    <div class="help-head">
+      <h2 id="sync-title" class="help-title" data-i18n="sync_title">Sync with GitHub</h2>
+      <button type="button" data-dismiss class="icon-btn small" data-i18n-title="close" data-i18n-aria="close" aria-label="Close" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18m0-12 12 12"/></svg>
+      </button>
+    </div>
+    <p id="sync-status" class="form-feedback" role="status"></p>
+    <div id="sync-details" hidden>
+      <p id="sync-refs" class="sync-refs"></p>
+      <dl class="sync-details">
+        <dt data-i18n="sync_ahead">Unpushed commits</dt><dd id="sync-ahead"></dd>
+        <dt data-i18n="sync_behind">New commits on GitHub</dt><dd id="sync-behind"></dd>
+        <dt data-i18n="sync_changed">Changed files</dt><dd id="sync-changed"></dd>
+        <dt data-i18n="sync_commit">Last commit</dt><dd id="sync-commit"></dd>
+        <dt data-i18n="sync_fetched">Last checked on GitHub</dt><dd><time id="sync-fetched"></time></dd>
+      </dl>
+    </div>
+    <div class="inbox-actions">
+      <button id="sync-refresh" type="button" class="btn" data-i18n="sync_refresh">Refresh</button>
+      <button id="sync-now" type="button" class="btn primary" disabled>
+        <span id="sync-spinner" class="sync-spinner" aria-hidden="true" hidden></span>
+        <span data-i18n="sync_now">Sync now</span>
+      </button>
+    </div>
+    <p id="sync-feedback" class="form-feedback sync-feedback" role="status"></p>
+    <section id="sync-conflict" class="sync-section" aria-labelledby="sync-conflict-label" hidden>
+      <h3 id="sync-conflict-label" data-i18n="sync_conflict">Sync conflicts</h3>
+      <ul id="sync-files"></ul>
+      <div class="inbox-actions">
+        <label><span data-i18n="inbox_agent">Agent</span> <select id="sync-resolve-agent" class="vault-select"></select></label>
+        <button id="sync-resolve" type="button" class="btn" data-i18n="sync_resolve">Resolve with an agent</button>
+      </div>
+    </section>
+    <form id="sync-schedule" class="sync-section" aria-labelledby="sync-schedule-label" hidden>
+      <h3 id="sync-schedule-label" data-i18n="sync_schedule">Auto-sync</h3>
+      <fieldset id="sync-settings">
+        <label class="sync-toggle"><input id="sync-enabled" type="checkbox" role="switch"> <span data-i18n="sync_enabled">Enabled</span></label>
+        <div class="sync-schedule-fields">
+          <label><span data-i18n="sync_time">Time</span> <input id="sync-time" class="vault-select" type="time" required></label>
+          <label><span data-i18n="inbox_agent">Agent</span> <select id="sync-agent" class="vault-select"></select></label>
+        </div>
+        <fieldset class="sync-week">
+          <legend data-i18n="sync_days">Days of the week</legend>
+          <div id="sync-days" class="sync-days"></div>
+        </fieldset>
+        <div class="inbox-actions">
+          <button id="sync-save" type="submit" class="btn" data-i18n="sync_save">Save</button>
+        </div>
+      </fieldset>
+      <dl class="sync-details">
+        <dt data-i18n="sync_next">Next run</dt><dd><time id="sync-next"></time></dd>
+        <dt data-i18n="sync_last">Last run</dt><dd><time id="sync-last"></time></dd>
+      </dl>
+      <p id="sync-schedule-feedback" class="form-feedback" role="status"></p>
+    </form>
   </dialog>
 
   <div id="ctx" class="ctx" role="menu" hidden>

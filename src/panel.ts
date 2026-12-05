@@ -7,7 +7,7 @@ import { headingAnchor, IMAGE_EXT, parseBlocks, parseFrontmatter, parseInline, t
 import { applyLocale, cycleLang, setLang, t, type Key } from './i18n.ts'
 import { highlight } from './highlight.ts'
 import { createSuggestField } from './suggest-field.ts'
-import type { AgentKind, Events, GraphTabState, HealthIssue, HealthKind, Input, Mention, NoteHit, Output, RequestName } from './protocol.ts'
+import type { AgentKind, Events, GraphTabState, HealthIssue, HealthKind, Input, Mention, NoteHit, Output, RequestName, SyncAutomation, SyncStatus } from './protocol.ts'
 
 type Orca = {
   storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> }
@@ -88,7 +88,8 @@ const moveDialog = byId<HTMLDialogElement>('move-dialog')
 const captureDialog = byId<HTMLDialogElement>('capture-dialog')
 const switcherDialog = byId<HTMLDialogElement>('switcher-dialog')
 const inboxDialog = byId<HTMLDialogElement>('inbox-dialog')
-const dialogs = [moveDialog, captureDialog, switcherDialog, inboxDialog]
+const syncDialog = byId<HTMLDialogElement>('sync-dialog')
+const dialogs = [moveDialog, captureDialog, switcherDialog, inboxDialog, syncDialog]
 
 let state: VaultState = emptyState
 let tab: Tab = 'notes'
@@ -177,6 +178,7 @@ async function save(next: VaultState): Promise<void> {
     closePopover(templatesMenu, newNote)
     closePopover(dailyPopover, dailyOpen)
     setInboxCount(null)
+    syncDraftDirty = false
     graphHint.textContent = ''
     expanded.clear()
     selectedDir = null
@@ -206,6 +208,8 @@ function render(): void {
   void runSearch()
   void renderTree()
   if (current) void refreshInbox(current.path)
+  renderSync(current ? syncState(current.path) : undefined)
+  if (current) void refreshSync(current.path)
 }
 
 vaultSelect.addEventListener('change', () => void save(selectVault(state, vaultSelect.value)))
@@ -1489,7 +1493,9 @@ orca.plugin.on('vault.changed', ({ root, paths }) => {
   for (const path of paths) pendingChanges.add(path)
   clearTimeout(changeTimer)
   changeTimer = window.setTimeout(() => {
-    if (currentVault()?.path !== root || !pendingChanges.size) return
+    if (currentVault()?.path !== root) return
+    void refreshSync(root)
+    if (!pendingChanges.size) return
     const opened = viewing
     let imagesChanged = false
     let embedsChanged = false
@@ -1653,13 +1659,16 @@ function isAgentKind(agent: string): agent is AgentKind {
   return Object.hasOwn(AGENTS, agent)
 }
 
-for (const [id, label] of Object.entries(AGENTS)) {
-  const option = document.createElement('option')
-  option.value = id
-  option.textContent = label
-  inboxAgent.append(option)
+function fillAgentSelect(select: HTMLSelectElement): void {
+  for (const [id, label] of Object.entries(AGENTS)) {
+    const option = document.createElement('option')
+    option.value = id
+    option.textContent = label
+    select.append(option)
+  }
+  select.value = 'omp'
 }
-inboxAgent.value = 'omp'
+fillAgentSelect(inboxAgent)
 
 function setInboxCount(count: number | null): void {
   inboxCount = count
@@ -1731,6 +1740,268 @@ inboxProcess.addEventListener('click', async () => {
   if (currentVault()?.path !== root) return
   if (inboxDialog.open) inboxFeedback.textContent = message
   else say(message)
+})
+
+// ── Синхронизация ──────────────────────────────────────────────────────────
+
+type SyncOperation = 'sync' | 'resolve' | 'schedule'
+type SyncView = {
+  data: SyncStatus | null
+  checking: { fetch: boolean } | null
+  operation: SyncOperation | null
+  error: Key | null
+  feedback: string
+  scheduleFeedback: string
+  conflict: { files: string[]; agent: AgentKind } | null
+}
+
+const syncOpen = byId<HTMLButtonElement>('sync-open')
+const syncIndicator = byId('sync-indicator')
+const syncRefresh = byId<HTMLButtonElement>('sync-refresh')
+const syncNow = byId<HTMLButtonElement>('sync-now')
+const syncResolve = byId<HTMLButtonElement>('sync-resolve')
+const syncResolveAgent = byId<HTMLSelectElement>('sync-resolve-agent')
+const syncFiles = byId<HTMLUListElement>('sync-files')
+const syncSchedule = byId<HTMLFormElement>('sync-schedule')
+const syncSettings = byId<HTMLFieldSetElement>('sync-settings')
+const syncEnabled = byId<HTMLInputElement>('sync-enabled')
+const syncTime = byId<HTMLInputElement>('sync-time')
+const syncAgent = byId<HTMLSelectElement>('sync-agent')
+const syncDays = [1, 2, 3, 4, 5, 6, 0].map((day, i) => {
+  const label = document.createElement('label')
+  const input = document.createElement('input')
+  const text = document.createElement('span')
+  input.type = 'checkbox'
+  input.value = String(day)
+  label.append(input, text)
+  byId('sync-days').append(label)
+  return { day, date: new Date(2024, 0, i + 1, 12), input, text }
+})
+fillAgentSelect(syncAgent)
+fillAgentSelect(syncResolveAgent)
+const syncViews = new Map<string, SyncView>()
+let syncDraftDirty = false
+let displayedSyncFiles: string[] | undefined
+
+function syncState(root: string): SyncView {
+  let view = syncViews.get(root)
+  if (!view) {
+    view = { data: null, checking: null, operation: null, error: null, feedback: '', scheduleFeedback: '', conflict: null }
+    syncViews.set(root, view)
+  }
+  return view
+}
+
+function relativeCommit(at: number, locale: string): string {
+  const seconds = Math.trunc((at - Date.now()) / 1000)
+  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  for (const [unit, length] of [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3600], ['minute', 60]] as const) {
+    if (Math.abs(seconds) >= length) return format.format(Math.trunc(seconds / length), unit)
+  }
+  return format.format(seconds, 'second')
+}
+
+function renderSyncDate(id: string, at: number | null, format: Intl.DateTimeFormat): void {
+  const element = byId<HTMLTimeElement>(id)
+  element.textContent = at === null ? '—' : format.format(at)
+  if (at === null) element.removeAttribute('datetime')
+  else element.dateTime = new Date(at).toISOString()
+}
+
+function fillSyncSchedule(automation: SyncAutomation | null): void {
+  syncEnabled.checked = automation?.enabled ?? false
+  syncTime.value = automation?.time ?? '11:40'
+  const agent = automation?.agent ?? ''
+  syncAgent.value = isAgentKind(agent) ? agent : 'omp'
+  for (const { day, input } of syncDays) input.checked = automation?.days.includes(day) ?? true
+}
+
+function renderSync(view?: SyncView): void {
+  const data = view?.data
+  const pending = !!data && (data.ahead > 0 || data.behind > 0 || data.changed > 0)
+  syncOpen.disabled = !view
+  syncIndicator.hidden = !pending
+  syncOpen.setAttribute('aria-label', t(pending ? 'sync_pending' : 'sync'))
+  if (!view || !syncDialog.open) return
+
+  const locked = !!view.operation || !!view.checking?.fetch
+  syncRefresh.disabled = locked
+  syncNow.disabled = locked || !data
+  syncNow.setAttribute('aria-busy', String(view.operation === 'sync'))
+  byId('sync-spinner').hidden = view.operation !== 'sync'
+  byId('sync-status').textContent = view.error ? t(view.error) : view.checking?.fetch || (!data && view.checking)
+    ? t('sync_checking') : data?.busy && view.feedback !== t('sync_busy') ? t('sync_busy') : ''
+  byId('sync-feedback').textContent = view.feedback
+  byId('sync-schedule-feedback').textContent = view.scheduleFeedback
+  byId('sync-details').hidden = !data
+  syncSchedule.hidden = !data
+  const conflict = view.conflict
+  byId('sync-conflict').hidden = !conflict
+  syncResolve.disabled = locked || !conflict || !data
+  syncResolveAgent.disabled = syncResolve.disabled
+  if (conflict) syncResolveAgent.value = conflict.agent
+  if (conflict?.files !== displayedSyncFiles) {
+    displayedSyncFiles = conflict?.files
+    syncFiles.replaceChildren(...(displayedSyncFiles ?? []).map((path) => {
+      const item = document.createElement('li')
+      item.textContent = path
+      return item
+    }))
+  }
+  if (!data) return
+
+  const locale = document.documentElement.lang
+  const dateTime = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' })
+  const counts = new Intl.NumberFormat(locale)
+  byId('sync-refs').textContent = `${data.branch ?? '—'} → ${data.upstream ?? '—'}`
+  byId('sync-ahead').textContent = counts.format(data.ahead)
+  byId('sync-behind').textContent = counts.format(data.behind)
+  byId('sync-changed').textContent = counts.format(data.changed)
+  const commit = byId('sync-commit')
+  commit.textContent = data.lastCommit ? `${data.lastCommit.subject}, ${relativeCommit(data.lastCommit.at, locale)}` : '—'
+  commit.title = data.lastCommit ? dateTime.format(data.lastCommit.at) : ''
+  renderSyncDate('sync-fetched', data.fetchedAt, dateTime)
+  renderSyncDate('sync-next', data.automation?.nextRunAt ?? null, dateTime)
+  renderSyncDate('sync-last', data.automation?.lastRunAt ?? null, dateTime)
+  syncSettings.disabled = locked
+  if (!syncDraftDirty) fillSyncSchedule(data.automation)
+}
+
+function renderCurrentSync(root: string, view: SyncView): void {
+  if (currentVault()?.path === root) renderSync(view)
+}
+
+async function refreshSync(root: string, fetch = false): Promise<void> {
+  const view = syncState(root)
+  // Фоновая проверка не перебивает явный fetch или действие пользователя.
+  if (view.operation || view.checking?.fetch) return
+  const pending = { fetch }
+  view.checking = pending
+  view.error = null
+  renderCurrentSync(root, view)
+  try {
+    const result = await request('vault.syncStatus', fetch ? { root, fetch: true } : { root })
+    if (view.checking === pending) view.data = result
+  } catch (error) {
+    if (view.checking !== pending) return
+    if (!fetch && !view.data && errorCode(error) === 'unavailable') {
+      view.error = 'sync_unavailable'
+    } else {
+      view.error = 'sync_check_failed'
+    }
+  } finally {
+    if (view.checking === pending) {
+      view.checking = null
+      renderCurrentSync(root, view)
+    }
+  }
+}
+
+async function runSync(operation: SyncOperation, action: (root: string, view: SyncView) => Promise<void>): Promise<void> {
+  const root = currentVault()?.path
+  if (!root) return
+  const view = syncState(root)
+  if (!view.data || view.operation || view.checking?.fetch) return
+  view.checking = null
+  view.operation = operation
+  if (operation === 'sync') view.conflict = null
+  const field = operation === 'schedule' ? 'scheduleFeedback' : 'feedback'
+  view[field] = operation === 'sync' ? t('sync_running') : ''
+  renderSync(view)
+  try {
+    await action(root, view)
+  } catch (error) {
+    const code = errorCode(error)
+    view[field] = t(code === 'busy' ? 'sync_busy' : operation === 'sync' ? 'sync_failed'
+      : operation === 'schedule' ? 'sync_schedule_failed' : code === 'unavailable' ? 'open_need_workspace' : 'sync_resolve_failed')
+  } finally {
+    view.operation = null
+    void refreshSync(root)
+  }
+}
+
+syncOpen.addEventListener('click', () => {
+  const root = currentVault()?.path
+  if (!root || syncDialog.open) return
+  const view = syncState(root)
+  if (view.operation !== 'schedule') {
+    syncDraftDirty = false
+    view.scheduleFeedback = ''
+  }
+  const locale = document.documentElement.lang
+  const shortDay = new Intl.DateTimeFormat(locale, { weekday: 'short' })
+  const longDay = new Intl.DateTimeFormat(locale, { weekday: 'long' })
+  for (const { date, input, text } of syncDays) {
+    const name = longDay.format(date)
+    text.textContent = shortDay.format(date)
+    input.setAttribute('aria-label', name)
+    text.title = name
+  }
+  syncDialog.showModal()
+  renderSync(view)
+  void refreshSync(root)
+})
+
+syncRefresh.addEventListener('click', () => {
+  const root = currentVault()?.path
+  if (root) void refreshSync(root, true)
+})
+
+syncNow.addEventListener('click', () => void runSync('sync', async (root, view) => {
+  const result = await request('vault.syncNow', { root })
+  view.feedback = result.busy ? t('sync_busy') : result.message
+  if (result.conflict) {
+    const agent = view.data?.automation?.agent ?? ''
+    view.conflict = { files: result.files ?? [], agent: isAgentKind(agent) ? agent : 'omp' }
+  }
+}))
+
+syncResolveAgent.addEventListener('change', () => {
+  const root = currentVault()?.path
+  const agent = syncResolveAgent.value
+  if (!root || !isAgentKind(agent)) return
+  const conflict = syncState(root).conflict
+  if (conflict) conflict.agent = agent
+})
+
+syncResolve.addEventListener('click', () => {
+  const agent = syncResolveAgent.value
+  if (!isAgentKind(agent)) return
+  void runSync('resolve', async (root, view) => {
+    await request('vault.syncResolve', { root, agent })
+    view.feedback = t('inbox_started')
+  })
+})
+
+for (const event of ['input', 'change']) {
+  syncSchedule.addEventListener(event, () => { syncDraftDirty = true })
+}
+syncSchedule.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const time = syncTime.value
+  const agent = syncAgent.value
+  if (!isAgentKind(agent) || !syncTime.reportValidity()) return
+  const enabled = syncEnabled.checked
+  const days = syncDays.filter(({ input }) => input.checked).map(({ day }) => day).sort((a, b) => a - b)
+  if (enabled && !days.length) {
+    const root = currentVault()?.path
+    if (!root) return
+    const view = syncState(root)
+    view.scheduleFeedback = t('sync_pick_days')
+    renderSync(view)
+    syncDays[0].input.focus()
+    return
+  }
+  void runSync('schedule', async (root, view) => {
+    // Для выключения cron всё равно нужен: сохраняем действующие дни, если поле пустое.
+    const scheduledDays = days.length ? days : view.data?.automation?.days ?? [0, 1, 2, 3, 4, 5, 6]
+    const result = await request('vault.syncSchedule', { root, enabled, time, days: scheduledDays, agent })
+    view.scheduleFeedback = t(result.cancelled ? 'sync_cancelled' : 'sync_saved')
+    if (!result.cancelled) {
+      view.data = { ...view.data!, automation: result.automation }
+      if (currentVault()?.path === root) syncDraftDirty = false
+    }
+  })
 })
 
 // ── Календарь ──────────────────────────────────────────────────────────────

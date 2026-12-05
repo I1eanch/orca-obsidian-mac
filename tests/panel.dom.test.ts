@@ -114,6 +114,21 @@ test('панель открывает и редактирует заметки, 
   const mentionInputs: Input<'vault.linkMention'>[] = []
   const templateInputs: Input<'vault.createFromTemplate'>[] = []
   const dailyInputs: Input<'vault.daily'>[] = []
+  const syncChecks: Input<'vault.syncStatus'>[] = []
+  const syncRuns: Input<'vault.syncNow'>[] = []
+  const syncResolves: Input<'vault.syncResolve'>[] = []
+  const syncSchedules: Input<'vault.syncSchedule'>[] = []
+  const now = Date.now()
+  let syncData: Output<'vault.syncStatus'> = {
+    branch: 'main', upstream: 'origin/main', ahead: 2, behind: 1, changed: 3, busy: false,
+    lastCommit: { hash: 'abc123', subject: 'Обновил план <img src=x>', at: now - 3_600_000 },
+    fetchedAt: null, automation: null,
+  }
+  const syncing = deferred<Output<'vault.syncNow'>>()
+  const syncConflictFile = 'Проекты/<img src=x>.md'
+  let scheduleCancelled = false
+  let fetchFails = false
+  let syncResponse: Promise<Output<'vault.syncStatus'>> | null = null
   let inboxCount = 1
   let inboxResponse: Promise<Output<'vault.inbox'>> | null = null
   let mentionResponse: Promise<Output<'vault.mentions'>> | null = null
@@ -213,6 +228,37 @@ test('панель открывает и редактирует заметки, 
     'vault.processInbox': (input) => {
       agentInputs.push(input)
       return { terminalId: 'test-terminal' }
+    },
+    'vault.syncStatus': (input) => {
+      syncChecks.push(input)
+      if (input.root === OTHER_ROOT) throw { code: 'unavailable' }
+      if (input.fetch && fetchFails) throw { code: 'unavailable' }
+      if (syncResponse) {
+        const pending = syncResponse
+        syncResponse = null
+        return pending
+      }
+      if (input.fetch) syncData = { ...syncData, fetchedAt: now }
+      return syncData
+    },
+    'vault.syncNow': (input) => {
+      syncRuns.push(input)
+      const counts = { committed: false, pulled: 0, pushed: 0 }
+      if (syncRuns.length === 1) return syncing.promise
+      if (syncRuns.length === 2) return { ...counts, ok: false, busy: true, message: 'Git lock' }
+      return { ...counts, ok: false, conflict: true, files: [syncConflictFile], message: 'Rebase stopped.' }
+    },
+    'vault.syncResolve': (input) => {
+      syncResolves.push(input)
+      return { terminalId: 'resolve-terminal' }
+    },
+    'vault.syncSchedule': (input) => {
+      syncSchedules.push(input)
+      if (scheduleCancelled) return { cancelled: true, automation: syncData.automation }
+      const { enabled, time, days, agent } = input
+      const automation = { id: 'schedule', enabled, time, days, agent, nextRunAt: now + 86_400_000, lastRunAt: now }
+      syncData = { ...syncData, automation }
+      return { automation }
     },
     'vault.mentions': ({ path }) => {
       mentionCalls++
@@ -656,6 +702,93 @@ test('панель открывает и редактирует заметки, 
   events.get('vault.changed')!({ root: ROOT, paths: [INBOX_ITEM] })
   await until(() => content('#inbox-badge') === '1', 'изменение хранилища обновило бейдж')
 
+  await t.test('синхронизация показывает статус, обрабатывает конфликты и сохраняет расписание', async () => {
+    const mark = element('#sync-indicator')
+    assert.equal(mark.hidden, false, 'кнопка сообщает о несинхронизированной базе')
+    const beforeOpen = syncChecks.length
+    click('#sync-open')
+    await until(() => syncChecks.length === beforeOpen + 1 && !element<HTMLButtonElement>('#sync-now').disabled, 'диалог загрузил статус')
+    assert.deepEqual(syncChecks.at(-1), { root: ROOT })
+    assert.equal(content('#sync-refs'), 'main → origin/main')
+    assert.equal(content('#sync-ahead'), '2')
+    assert.equal(content('#sync-behind'), '1')
+    assert.equal(content('#sync-changed'), '3')
+    assert.match(content('#sync-commit')!, /Обновил план <img src=x>.*hour ago/)
+    assert.equal(document.querySelector('#sync-commit img'), null)
+    click('#sync-refresh')
+    await until(() => element('#sync-fetched').getAttribute('datetime'), 'отображается время fetch')
+    assert.deepEqual(syncChecks.at(-1), { root: ROOT, fetch: true })
+    fetchFails = true
+    click('#sync-refresh')
+    await until(() => content('#sync-status') === 'Cannot check sync status.', 'ошибка fetch показана отдельно')
+    assert.equal(content('#sync-behind'), '1', 'неудачный fetch не очищает последний известный статус')
+    assert.equal(element('#sync-fetched').getAttribute('datetime'), new Date(now).toISOString())
+    fetchFails = false
+
+    const time = element<HTMLInputElement>('#sync-time')
+    const scheduleAgent = element<HTMLSelectElement>('#sync-agent')
+    assert.equal(time.value, '11:40')
+    assert.equal(scheduleAgent.value, 'omp')
+    assert.equal(document.querySelectorAll('#sync-days input:checked').length, 7)
+    click('#sync-now')
+    assert.equal(element<HTMLButtonElement>('#sync-now').disabled, true)
+    assert.equal(element('#sync-spinner').hidden, false)
+    click('#sync-now')
+    assert.deepEqual(syncRuns, [{ root: ROOT }], 'двойной клик не запускает синк ещё раз')
+    syncData = { ...syncData, ahead: 0, behind: 0, changed: 0 }
+    syncing.resolve({ ok: true, committed: true, pulled: 1, pushed: 2, message: 'Synced.' })
+    await until(() => mark.hidden && content('#sync-feedback') === 'Synced.', 'отображается итог и свежий статус')
+    assert.deepEqual(syncChecks.at(-1), { root: ROOT })
+    assert.equal(element('#sync-spinner').hidden, true)
+    click('#sync-now')
+    await until(() => content('#sync-feedback')?.includes('Git is busy'), 'занятый git объяснён')
+    click('#sync-now')
+    await until(() => content('#sync-files') === syncConflictFile, 'показан путь конфликтующего файла')
+    assert.equal(document.querySelector('#sync-files img'), null)
+    const resolveAgent = element<HTMLSelectElement>('#sync-resolve-agent')
+    resolveAgent.value = 'codex'
+    change(resolveAgent)
+    click('#sync-resolve')
+    await until(() => content('#sync-feedback') === 'Agent started.', 'агент запущен из списка конфликтов')
+    assert.deepEqual(syncResolves, [{ root: ROOT, agent: 'codex' }])
+
+    click('#sync-enabled')
+    type('#sync-time', '07:25')
+    scheduleAgent.value = 'claude'
+    change(scheduleAgent)
+    for (const day of [0, 1, 3, 4, 6]) click(`#sync-days input[value="${day}"]`)
+    const checkCount = syncChecks.length
+    syncData = { ...syncData, behind: 1 }
+    events.get('vault.changed')!({ root: ROOT, paths: [ALPHA] })
+    events.get('vault.changed')!({ root: ROOT, paths: [PLAN] })
+    await until(() => !mark.hidden && content('#sync-behind') === '1', 'события обновили статус без fetch')
+    assert.deepEqual(syncChecks.slice(checkCount), [{ root: ROOT }], 'события объединены')
+    assert.equal(time.value, '07:25', 'обновление не сбрасывает несохранённое расписание')
+    click('#sync-save')
+    await until(() => element('#sync-next').getAttribute('datetime'), 'расписание показывает следующий запуск')
+    assert.deepEqual(syncSchedules, [{ root: ROOT, enabled: true, time: '07:25', days: [2, 5], agent: 'claude' }])
+    assert.equal(element('#sync-last').getAttribute('datetime'), new Date(now).toISOString())
+    key(time, 'Escape')
+    click('#sync-open')
+    await until(() => element('#sync-next').getAttribute('datetime'), 'расписание восстановилось после открытия')
+    assert.equal(element<HTMLInputElement>('#sync-enabled').checked, true)
+    assert.equal(time.value, '07:25')
+    assert.equal(scheduleAgent.value, 'claude')
+    assert.deepEqual(Array.from(document.querySelectorAll('#sync-days input:checked'), (day) => day.getAttribute('value')), ['2', '5'])
+    scheduleCancelled = true
+    click('#sync-enabled')
+    click('#sync-save')
+    await until(() => content('#sync-schedule-feedback') === 'The change was declined in Orca.', 'отказ Orca виден в расписании')
+    assert.equal(syncSchedules.at(-1)?.enabled, false)
+    scheduleCancelled = false
+    click('#sync-days input[value="2"]')
+    click('#sync-days input[value="5"]')
+    click('#sync-save')
+    await until(() => content('#sync-schedule-feedback') === 'Schedule saved.', 'автосинк можно выключить без выбранных дней')
+    assert.deepEqual(syncSchedules.at(-1), { root: ROOT, enabled: false, time: '07:25', days: [2, 5], agent: 'claude' })
+    key(time, 'Escape')
+  })
+
   click('[data-tab="notes"]')
   click('#tree .folder[title="/vault/Проекты"]')
   click('#new-note')
@@ -730,5 +863,26 @@ test('панель открывает и редактирует заметки, 
     assert.equal(content('#inbox-badge'), '2', 'событие старой базы не меняет бейдж даже временно')
     await pause(0)
     assert.equal(content('#inbox-list'), 'Другая записьВходящие', 'событие старой базы не меняет список')
+  })
+
+  await t.test('смена базы закрывает диалог синка и не принимает старый статус', async () => {
+    const vault = element<HTMLSelectElement>('#vault-select')
+    vault.value = ROOT
+    change(vault)
+    const delayed = deferred<Output<'vault.syncStatus'>>()
+    syncResponse = delayed.promise
+    click('#sync-open')
+    await until(() => syncResponse === null, 'ответ старой базы ещё не пришёл')
+    vault.value = OTHER_ROOT
+    change(vault)
+    assert.equal(element<HTMLDialogElement>('#sync-dialog').open, false)
+    click('#sync-open')
+    await until(() => content('#sync-status') === 'Git status is unavailable for this vault.', 'диалог показывает новую базу без Git')
+    delayed.resolve(syncData)
+    await pause(0)
+    assert.equal(element('#sync-indicator').hidden, true)
+    assert.equal(element('#sync-details').hidden, true)
+    assert.equal(element<HTMLButtonElement>('#sync-now').disabled, true)
+    assert.equal(content('#sync-status'), 'Git status is unavailable for this vault.')
   })
 })

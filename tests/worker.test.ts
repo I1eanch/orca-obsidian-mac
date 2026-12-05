@@ -46,6 +46,7 @@ test('activate регистрирует весь набор запросов п�
     'vault.move': true, 'vault.capture': true, 'vault.daily': true, 'vault.toggleTask': true, 'vault.embed': true,
     'vault.graphTab': true, 'vault.inbox': true, 'vault.processInbox': true, 'vault.mentions': true, 'vault.linkMention': true,
     'vault.templates': true, 'vault.createFromTemplate': true, 'vault.dailyMonth': true,
+    'vault.syncStatus': true, 'vault.syncNow': true, 'vault.syncResolve': true, 'vault.syncSchedule': true,
   } satisfies Record<RequestName, true>
   assert.deepEqual([...handlers.keys()].sort(), Object.keys(names).sort())
 })

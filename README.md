@@ -29,6 +29,7 @@ Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sideba
 - **Today**: opens `Ежедневник/YYYY-MM-DD.md`, creating a skeleton if it does not exist. The calendar button shows a month with dots on days that have a daily note.
 - **Problems**: broken image paths, `![[image]]` embeds Orca cannot show, `[[links]]` to missing notes, `[[links]]` Orca's editor cannot open (a shortened path or a name several notes share; write the full path from the vault root), notes without links, empty sections, and (with the settings below) missing front matter fields and notes an index does not list.
 - **Open in Orca** (a tab in Orca's editor) and **Show in Finder** for the open note.
+- **Sync with GitHub** (cloud button): branch status (unpushed and new commits, changed files, last commit), *Sync now* (commit, `pull --rebase --autostash`, push; never force-pushes; on a conflict the rebase is cancelled and *Resolve with agent* starts an agent), and *Auto sync*: an Orca automation that runs an agent at the chosen time and days.
 - **Languages**: English, Korean, Japanese, German, Spanish, French and Russian. The language follows Orca's browser language; press **F2** to change it.
 - **Help**: the `?` button or **⌃H**.
 - **Release notes**: see [docs/release-notes.md](docs/release-notes.md).
@@ -81,7 +82,9 @@ What the worker does:
 - **Watches** the vault folder for changes (`fs.watch`), skipping hidden folders and `node_modules`.
 - **Reads** the images the open note embeds, to show them in the panel.
 - **Lists** your Orca workspaces (`workspace:read`) and **opens** a note or the graph tab in Orca's editor (`workspace:write`) only when you ask; shows a file in Finder only when you press that button.
-- **Starts an agent** (`agent:launch`) in the vault's workspace only when you press *Process with agent*.
+- **Starts an agent** (`agent:launch`) in the vault's workspace only when you press *Process with agent* or *Resolve with agent*.
+- **Runs git** in the vault folder only when you open the sync dialog (status, `fetch` on *Refresh*) or press *Sync now*.
+- **Creates or changes one Orca automation** (`automation:read`, `automation:write`) named *Obsidian sync: <vault>* only when you save *Auto sync*.
 - **Updates** its status bar item with the inbox count.
 - **Stores** the vault list and the language in the plugin's own storage (`storage:own`).
 

@@ -118,6 +118,50 @@ export type Requests = {
   'vault.createFromTemplate': { input: { root: string; dir: string; name: string; template: string }; output: { path: string } }
   /** Дни месяца (YYYY-MM) с дневником `Ежедневник/YYYY-MM-DD.md`, по возрастанию. */
   'vault.dailyMonth': { input: { root: string; month: string }; output: { days: string[] } }
+
+  // ── 0.13.0: синхронизация с GitHub ──
+  /**
+   * Состояние git базы (root — корень репозитория или папка внутри него; unavailable — не git).
+   * fetch: true — сначала `git fetch` (сеть), иначе ahead/behind по последнему fetch.
+   * busy — идёт другая операция git (`.git/index.lock`, rebase/merge в процессе).
+   * automation — автоматизация Orca, созданная плагином для этой базы, или null.
+   */
+  'vault.syncStatus': { input: { root: string; fetch?: boolean }; output: SyncStatus }
+  /**
+   * Ручной синк без агента: add -A → commit (если есть изменения) → pull --rebase --autostash → push.
+   * Конфликт: rebase отменяется (`--abort`), ничего не теряется, ok=false, conflict=true, files — конфликтные пути.
+   * busy — git занят (например, obsidian-git), ничего не делается. Никогда не делает force-push.
+   */
+  'vault.syncNow': { input: { root: string }; output: SyncResult }
+  /** Запускает агента (agent.launch) в workspace базы разобрать конфликт синка по тем же правилам, что и автоматизация. */
+  'vault.syncResolve': { input: { root: string; agent: AgentKind }; output: { terminalId: string } }
+  /**
+   * Создаёт или меняет автоматизацию Orca «Obsidian sync: <имя базы>» (creationKey `obsidian-sync:<root>`):
+   * cron `MM HH * * <days>` в часовом поясе системы, агент agent, workspace базы, промпт синка.
+   * enabled=false выключает (не удаляет). cancelled — человек отклонил изменение в Orca.
+   */
+  'vault.syncSchedule': {
+    input: { root: string; enabled: boolean; time: string; days: number[]; agent: AgentKind }
+    output: { automation: SyncAutomation | null; cancelled?: boolean }
+  }
+}
+
+/** time — 'HH:MM'; days — дни недели cron (0 — воскресенье … 6 — суббота), отсортированы, без повторов. */
+export type SyncAutomation = {
+  id: string; enabled: boolean; time: string; days: number[]; agent: string
+  nextRunAt: number | null; lastRunAt: number | null
+}
+export type SyncStatus = {
+  branch: string | null; upstream: string | null
+  ahead: number; behind: number; changed: number; busy: boolean
+  lastCommit: { hash: string; subject: string; at: number } | null
+  /** Время последнего успешного fetch (мс) или null. */
+  fetchedAt: number | null
+  automation: SyncAutomation | null
+}
+export type SyncResult = {
+  ok: boolean; busy?: boolean; conflict?: boolean; files?: string[]
+  committed: boolean; pulled: number; pushed: number; message: string
 }
 
 /** События воркер → панели. */

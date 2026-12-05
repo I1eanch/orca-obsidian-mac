@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.13.0
+
+- Sync with GitHub: status, *Sync now* without an agent, *Resolve with agent* on conflicts, and *Auto sync* as an Orca automation with a time, weekdays and agent. Needs `automation:read` and `automation:write` and Orca 1.4.259.
+
 ## 0.12.0
 
 - Graph looks nicer: shaded nodes with a soft glow, curved edges in the colour of their source group, readable labels with a halo, larger hubs.
