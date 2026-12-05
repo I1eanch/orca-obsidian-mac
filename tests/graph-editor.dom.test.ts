@@ -12,6 +12,7 @@ const plan = `${root}/План.md`
 test('редактор строит граф документа, открывает узел в Orca и не меняет документ', async (t) => {
   const window = new Window({ settings: { enableJavaScriptEvaluation: false, disableCSSFileLoading: true } })
   const { document } = window
+  Object.assign(window, { matchMedia: () => ({ matches: true }) })
   const globals = Object.entries({ window, document, ResizeObserver: window.ResizeObserver }).map(([name, value]) => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name)
     Object.defineProperty(globalThis, name, { value, configurable: true })
@@ -127,6 +128,15 @@ test('редактор строит граф документа, открыва�
   assert.equal(document.querySelector('#graph-folder-suggestions mark')?.textContent, 'ект')
   folder.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   assert.equal(graphCalls.at(-1)?.folder, 'Проекты')
+  await until(() => !document.querySelector('.graph-node.focus'))
+
+  const stableNode = document.querySelector('.graph-node[aria-label="Альфа"]')
+  assert.ok(stableNode)
+  const graphHint = document.querySelector('#graph-hint')!
+  graphHint.textContent = ''
+  changed!({ root, paths: [alpha] })
+  await until(() => graphHint.textContent !== '')
+  assert.ok(document.querySelector('.graph-node[aria-label="Альфа"]') === stableNode, 'одинаковые данные не заменяют узлы и сохраняют фокус')
 
   alphaName = 'Альфа новая'
   assert.ok(changed)

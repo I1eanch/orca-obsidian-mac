@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.12.0
+
+- Graph looks nicer: shaded nodes with a soft glow, curved edges in the colour of their source group, readable labels with a halo, larger hubs.
+- Motion: nodes fade in, the wheel and reset zoom smoothly, clicking a node glides to it before opening the note; reduced motion is respected.
+- Hover highlights a node's neighbours and links more strongly.
+
 ## 0.11.0
 
 - Graph: colour by folder, front matter `type` or `status`; link direction arrows; dashed nodes for notes that are linked but not created. The graph tab has the same switches.

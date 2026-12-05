@@ -39,6 +39,22 @@ function deferred<T>() {
 test('панель открывает и редактирует заметки, ищет, перемещает и обновляется по событию', async (t) => {
   const window = new Window({ settings: { enableJavaScriptEvaluation: false, disableCSSFileLoading: true } })
   const { document } = window
+  let reducedMotion = true
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  let frameTime = 0
+  Object.defineProperty(window, 'performance', { value: { now: () => frameTime } })
+  Object.assign(window, {
+    matchMedia: () => ({ get matches() { return reducedMotion } }),
+    requestAnimationFrame(callback: FrameRequestCallback) { frames.set(++frameId, callback); return frameId },
+    cancelAnimationFrame(id: number) { frames.delete(id) },
+  })
+  const tick = (elapsed: number) => {
+    frameTime += elapsed
+    const pending = [...frames.values()]
+    frames.clear()
+    for (const frame of pending) frame(frameTime)
+  }
   const undoGlobals: Array<() => void> = []
   // happy-dom реализует элемент option, но не его глобальный конструктор.
   function Option(text: string, value: string, defaultSelected = false, selected = false) {
@@ -166,16 +182,16 @@ test('панель открывает и редактирует заметки, 
     'vault.graph': (input) => {
       graphInputs.push(input)
       const nodes: Output<'vault.graph'>['nodes'] = [
-        { name: 'Альфа', path: ALPHA, group: 'Проекты', degree: input.unresolved ? 2 : 1, type: 'Проект', status: 'В работе' },
-        { name: 'План', path: PLAN, group: '', degree: 1, type: null, status: null },
+        { name: 'Альфа', path: ALPHA, group: 'Проекты', degree: input.unresolved ? 10 : 9, type: 'Проект', status: 'В работе' },
+        { name: 'План', path: PLAN, group: '', degree: 2, type: null, status: null },
       ]
-      const edges: [number, number][] = [[0, 1]]
+      const edges: [number, number][] = [[0, 1], [1, 0]]
       if (input.unresolved) {
         nodes.push({ name: 'Черновик', path: '', group: '', degree: 1, type: null, status: null, missing: true })
         edges.push([0, 2])
       }
       return {
-        nodes, edges, focus: input.focus ? 0 : null, total: notes.size,
+        nodes, edges, focus: input.focus === PLAN ? 1 : input.focus ? 0 : null, total: notes.size,
       }
     },
     'vault.graphTab': (input) => {
@@ -352,21 +368,43 @@ test('панель открывает и редактирует заметки, 
   graphColor.value = 'type'
   change(graphColor)
   assert.deepEqual(Array.from(document.querySelectorAll('#graph-legend button'), (button) => button.textContent), ['Проект', 'No type'])
-  assert.equal(document.querySelector('.graph-node[aria-label="План"] circle:not(.hit)')?.getAttribute('fill'), 'var(--muted)')
+  const dot = (name: string) => document.querySelector(`.graph-node[aria-label="${name}"] circle:not(.hit)`)!
+  const paint = (reference: string) => document.getElementById(reference.slice(5, -1))!
+  assert.equal(paint(dot('План').getAttribute('fill')!).localName, 'radialGradient')
+  const targetColor = paint(dot('План').getAttribute('fill')!).querySelector('stop:last-child')!.getAttribute('stop-color')
+  assert.equal(targetColor, 'var(--muted)')
+  assert.ok(Number(dot('Альфа').getAttribute('r')) > Number(dot('План').getAttribute('r')) + 2, 'хаб заметно крупнее соседа')
   click('#graph-arrows')
-  const arrowEdge = document.querySelector('#graph .graph-edge[marker-end]')!
-  assert.equal(arrowEdge.getAttribute('marker-end'), 'url(#graph-arrow)')
-  const targetCircle = document.querySelector('.graph-node[aria-label="План"] circle:not(.hit)')!
-  const tipDistance = Math.hypot(
-    Number(arrowEdge.getAttribute('x2')) - Number(targetCircle.getAttribute('cx')),
-    Number(arrowEdge.getAttribute('y2')) - Number(targetCircle.getAttribute('cy')),
-  )
-  assert.ok(Math.abs(tipDistance - Number(targetCircle.getAttribute('r')) - 1) < 0.2, 'наконечник заканчивается у края цели')
+  const arrowEdges = Array.from(document.querySelectorAll('#graph .graph-edge[marker-end]'))
+  assert.equal(arrowEdges.length, 2)
+  const [forward, backward] = arrowEdges
+  const coordinates = (edge: Pick<Element, 'getAttribute'>) => {
+    const shape = /^M(-?[\d.]+) (-?[\d.]+)Q(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)$/.exec(edge.getAttribute('d')!)
+    assert.ok(shape, 'ребро — квадратичная кривая')
+    return shape.slice(1).map(Number)
+  }
+  const [, , controlX, controlY, tipX, tipY] = coordinates(forward)
+  const [, , reverseX, reverseY] = coordinates(backward)
+  const tipDistance = Math.hypot(tipX - Number(dot('План').getAttribute('cx')), tipY - Number(dot('План').getAttribute('cy')))
+  assert.ok(Math.abs(tipDistance - Number(dot('План').getAttribute('r')) - 1) < 0.2, 'наконечник заканчивается у края цели')
+  assert.ok(Math.hypot(controlX - reverseX, controlY - reverseY) > 8, 'взаимные связи изгибаются в разные стороны')
+  const sourceColor = paint(dot('Альфа').getAttribute('fill')!).querySelector('stop:last-child')!.getAttribute('stop-color')
+  assert.equal(forward.getAttribute('stroke'), sourceColor, 'ребро перенимает цвет группы источника')
+  assert.equal(paint(forward.getAttribute('marker-end')!).querySelector('path')!.getAttribute('fill'), sourceColor)
+  assert.equal(backward.getAttribute('stroke'), targetColor)
   click('#graph-unresolved')
   await until(() => document.querySelector('.graph-node.missing'), 'несозданный узел показан')
   assert.equal(graphInputs.at(-1)?.unresolved, true)
   const unresolved = document.querySelector('.graph-node.missing')!
   assert.equal(unresolved.querySelector('circle:not(.hit)')?.getAttribute('fill'), 'none')
+  assert.equal(document.querySelector('.graph-edge.missing')?.getAttribute('stroke'), 'var(--muted)')
+  const planGraphNode = document.querySelector('.graph-node[aria-label="План"]')!
+  planGraphNode.dispatchEvent(new window.PointerEvent('pointerenter', { pointerType: 'mouse' }))
+  assert.ok(planGraphNode.classList.contains('active'))
+  assert.ok(document.querySelector('.graph-node.hi[aria-label="Альфа"]'))
+  assert.equal(document.querySelectorAll('.graph-edge.hi').length, 2, 'ярче только связи с наведённой заметкой')
+  assert.equal(unresolved.classList.contains('hi'), false)
+  planGraphNode.dispatchEvent(new window.PointerEvent('pointerleave', { pointerType: 'mouse' }))
   assert.equal(unresolved.getAttribute('role'), null)
   const beforeMissingClick = content('#status')
   unresolved.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
@@ -488,7 +526,7 @@ test('панель открывает и редактирует заметки, 
   click('[data-tab="graph"]')
   await until(() => document.querySelectorAll('.graph-node').length === 2, 'локальный граф открыт')
   const graph = document.querySelector('#graph')!
-  graph.getBoundingClientRect = () => new window.DOMRect(0, 0, 300, 260)
+  graph.getBoundingClientRect = () => new window.DOMRect(0, 0, 300, 285)
   Object.assign(graph, { setPointerCapture() {} })
   const viewBox = () => graph.getAttribute('viewBox')!.split(' ').map(Number)
   const initial = viewBox()
@@ -509,6 +547,59 @@ test('панель открывает и редактирует заметки, 
   assert.equal(content('#viewer-title'), 'Альфа', 'перетаскивание не открывает узел')
   click('#graph-reset')
   assert.deepEqual(viewBox(), initial)
+  reducedMotion = false
+  graph.dispatchEvent(wheel)
+  assert.deepEqual(viewBox(), initial, 'зум не прыгает в целевую позицию')
+  tick(0)
+  tick(75)
+  const middle = viewBox()
+  assert.ok(middle[2] < initial[2] && middle[2] > zoomed[2], 'зум проходит через промежуточный масштаб')
+  assert.ok(Math.abs(middle[0] + middle[2] / 4 - initial[2] / 4) < 1e-6, 'курсор закреплён в каждом кадре')
+  tick(200)
+  assert.deepEqual(viewBox(), zoomed)
+  click('#graph-reset')
+  assert.deepEqual(viewBox(), zoomed, 'сброс тоже плавный')
+  tick(0)
+  tick(250)
+  assert.deepEqual(viewBox(), initial)
+  graph.dispatchEvent(wheel)
+  tick(16)
+  const wheelStream = viewBox()
+  graph.dispatchEvent(wheel)
+  tick(16)
+  assert.ok(viewBox()[2] < wheelStream[2] && wheelStream[2] < initial[2], 'непрерывная прокрутка не замораживает камеру')
+  click('#graph-reset')
+  tick(250)
+  planNode.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, pointerId: 2, button: 0 }))
+  planNode.dispatchEvent(new window.PointerEvent('pointerup', { bubbles: true, pointerId: 2 }))
+  planNode.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }))
+  tick(0)
+  tick(125)
+  assert.equal(content('#viewer-title'), 'Альфа', 'заметка не открылась в середине перелёта')
+  assert.notDeepEqual(viewBox(), initial, 'камера движется к заметке')
+  tick(125)
+  await current('План')
+  await until(() => graph.querySelector('.graph-node.focus')?.getAttribute('aria-label') === 'План', 'локальный граф сменил фокус')
+  const newFocus = graph.querySelector('.graph-node.focus.enter')
+  assert.ok(newFocus, 'новый фокус проявляется')
+  newFocus.dispatchEvent(new window.AnimationEvent('animationend', { animationName: 'graph-node-in', bubbles: true }))
+  assert.equal(newFocus.classList.contains('enter'), false, 'скрытие и повторный показ не запускают завершённую анимацию')
+  assert.ok(Math.abs(viewBox()[0]) < 0.2 && Math.abs(viewBox()[1]) < 0.2, 'смена раскладки сохранила уже отцентрированный узел')
+  // Назад меняет фокус без клика по узлу: камера должна долететь от старой позиции.
+  click('#viewer-back')
+  await current('Альфа')
+  await until(() => graph.querySelector('.graph-node.focus')?.getAttribute('aria-label') === 'Альфа', 'основной фокус восстановлен')
+  assert.notDeepEqual(viewBox(), initial)
+  tick(250)
+  assert.deepEqual(viewBox(), initial)
+  const planAfterBack = graph.querySelector('[aria-label="План"]')!
+  planAfterBack.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }))
+  tick(100)
+  graph.dispatchEvent(wheel)
+  await current('План')
+  click('#viewer-back')
+  await current('Альфа')
+  reducedMotion = true
   const depth = element<HTMLSelectElement>('#graph-depth')
   depth.value = '2'
   change(depth)

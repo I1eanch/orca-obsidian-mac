@@ -94,9 +94,11 @@ function decode(content: TextContent): GraphTabState | null {
 async function replace(next: GraphTabState | null): Promise<void> {
   const token = ++documentToken
   ++graphToken
+  const sameRoot = next !== null && next.root === state?.root
+  graph.cancelMotion()
   state = null
   toolbar.disabled = true
-  graph.clear()
+  if (!sameRoot) graph.clear()
   hint.textContent = ''
   feedback.textContent = ''
   // Файл может приехать из чужого репозитория. Доступ даёт список подключённых баз, не сам файл.
@@ -156,7 +158,7 @@ async function render(): Promise<void> {
   try {
     const data = await orca.plugin.request('vault.graph', input)
     if (token !== graphToken) return
-    graph.draw(data, JSON.stringify(input))
+    graph.draw(data, JSON.stringify(input), input.focus ? root : undefined)
     hint.textContent = graphHint(data)
   } catch {
     if (token !== graphToken) return

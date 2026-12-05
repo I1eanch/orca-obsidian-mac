@@ -250,6 +250,7 @@ for (const id of ['vault-add', 'pick-folder']) {
 // ── Вкладки ────────────────────────────────────────────────────────────────
 
 function showTab(name: Tab): void {
+  if (tab === 'graph' && name !== 'graph') graph.cancelMotion()
   tab = name
   for (const seg of document.querySelectorAll<HTMLButtonElement>('.seg[data-tab]')) {
     seg.setAttribute('aria-selected', String(seg.dataset.tab === name))
@@ -917,7 +918,7 @@ async function renderGraph(): Promise<void> {
     const input = { root, focus, depth, folder, hideHubs: graphHubs.checked, unresolved: graphUnresolved.checked } as const
     const data = await request('vault.graph', input)
     if (token !== graphToken || tab !== 'graph' || currentVault()?.path !== root) return
-    graph.draw(data, JSON.stringify(input))
+    graph.draw(data, JSON.stringify(input), focus ? root : undefined)
     graphHint.textContent = describeGraph(data)
   } catch {
     if (token !== graphToken || tab !== 'graph' || currentVault()?.path !== root) return

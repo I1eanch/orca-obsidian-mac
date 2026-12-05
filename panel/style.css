@@ -503,10 +503,11 @@ h1 {
 
 /* Граф */
 .graph {
+  --graph-bg: color-mix(in srgb, CanvasText 7%, Canvas);
   width: 100%;
   display: block;
   border-radius: 8px;
-  background: var(--fill);
+  background: var(--graph-bg);
   touch-action: none;
   cursor: grab;
 }
@@ -521,33 +522,37 @@ h1 {
 }
 
 .graph-edge {
-  stroke: color-mix(in srgb, CanvasText 22%, transparent);
-  stroke-width: 0.8;
-  transition: opacity 0.15s;
+  fill: none;
+  stroke-width: 0.9;
+  opacity: 0.32;
+  pointer-events: none;
 }
 
-.graph-arrow {
-  fill: context-stroke;
-  stroke: none;
+.graph-edge.missing {
+  stroke-dasharray: 2 3;
 }
 
 .graph-node.missing {
   cursor: inherit;
 }
 
+.graph-shine {
+  stop-color: color-mix(in srgb, var(--node-ink) 65%, white);
+}
+
 .graph-node circle {
-  stroke: Canvas;
+  stroke: var(--graph-bg);
   stroke-width: 1;
-  transition: opacity 0.15s;
 }
 
 .graph-node circle.hit {
-  fill: transparent;
+  opacity: 0.2;
   stroke: none;
+  pointer-events: all;
 }
 
 .graph-node.focus circle:not(.hit) {
-  stroke: CanvasText;
+  stroke: color-mix(in srgb, CanvasText 78%, var(--graph-bg));
   stroke-width: 2;
 }
 
@@ -555,29 +560,85 @@ h1 {
   font-size: 10px;
   fill: CanvasText;
   paint-order: stroke;
-  stroke: Canvas;
+  stroke: var(--graph-bg);
   stroke-width: 3;
   stroke-linejoin: round;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.15s;
+}
+
+.graph-node.hub text {
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .graph-node.show text,
-.graph-node:hover text,
-.graph.hovering .graph-node.hi-label text {
+.graph-node.active text,
+.graph-node:focus-visible text,
+.graph-node.hi-label text {
   opacity: 1;
 }
 
-.graph.hovering .graph-node:not(.hi) circle,
-.graph.hovering .graph-edge:not(.hi) {
+.graph-node.dimmed {
   opacity: 0.15;
 }
 
-.graph.hovering .graph-edge.hi {
-  stroke: var(--accent);
-  stroke-width: 1.4;
+.graph.filtering .graph-edge {
+  opacity: 0.12;
+}
+
+.graph.hovering .graph-node:not(.hi),
+.graph.hovering .graph-edge:not(.hi) {
+  opacity: 0.08;
+}
+
+.graph.hovering .graph-node.matched:not(.hi) {
+  opacity: 0.75;
+}
+
+.graph.hovering .graph-node.hi {
   opacity: 1;
+}
+
+.graph-node.active .hit,
+.graph-node:focus-visible .hit {
+  opacity: 0.65;
+}
+
+.graph.hovering .graph-edge.hi {
+  stroke-width: 1.75;
+  opacity: 0.88;
+}
+
+.graph-node.matched circle:not(.hit) {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.graph-node.missing circle:not(.hit) {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 1.6 1.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .graph-node.enter {
+    animation: graph-node-in 320ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  }
+
+  .graph-edge-layer.enter {
+    animation: graph-edge-in 320ms cubic-bezier(0.23, 1, 0.32, 1) backwards;
+  }
+}
+
+@keyframes graph-node-in {
+  from { opacity: 0; transform: scale(0.94); }
+  to { transform: scale(1); }
+}
+
+@keyframes graph-edge-in {
+  from { opacity: 0; }
 }
 
 .hint {
@@ -1207,30 +1268,6 @@ mark {
 .graph-group[aria-pressed='true'] {
   background: var(--accent-soft);
   border-color: var(--accent);
-}
-
-.graph-node.dimmed {
-  opacity: 0.15;
-}
-
-.graph.filtering .graph-edge {
-  opacity: 0.12;
-}
-
-.graph.hovering .graph-node.matched:not(.hi) circle {
-  opacity: 0.75;
-}
-
-.graph-node.matched circle:not(.hit) {
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.graph-node.missing circle:not(.hit) {
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1;
-  stroke-dasharray: 1.6 1.6;
 }
 
 .graph-full {
