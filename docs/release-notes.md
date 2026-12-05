@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.15.0
+
+- The view-only drawing tab is gone: *Full screen* opens `.excalidraw.md` in Orca's editor, so an Excalidraw editor plugin that supports the format can edit it. The panel still draws drawings and embeds.
+
 ## 0.14.1
 
 - The drawing tab opens only `.excalidraw.md`; `.excalidraw` files go back to Orca's Excalidraw plugin, which can edit them.
