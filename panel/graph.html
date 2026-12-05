@@ -26,6 +26,15 @@
         </div>
       </template>
       <label class="graph-hubs"><input id="graph-hubs" type="checkbox" checked><span data-i18n="graph_hide_hubs">Hide index notes</span></label>
+      <label><span data-i18n="graph_color">Color</span>
+        <select id="graph-color" class="vault-select">
+          <option value="folder" data-i18n="field_folder">Folder</option>
+          <option value="type" data-i18n="graph_type">Type</option>
+          <option value="status" data-i18n="field_status">Status</option>
+        </select>
+      </label>
+      <label><input id="graph-arrows" type="checkbox"><span data-i18n="graph_arrows">Arrows</span></label>
+      <label><input id="graph-unresolved" type="checkbox"><span data-i18n="graph_unresolved">Uncreated</span></label>
       <input id="graph-highlight" class="search-input" type="search" data-i18n-placeholder="graph_highlight" data-i18n-aria="graph_highlight" placeholder="Highlight">
       <button id="graph-reset" type="button" class="icon-btn small" data-i18n-title="graph_reset" data-i18n-aria="graph_reset" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m-1 8v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>

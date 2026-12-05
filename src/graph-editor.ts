@@ -1,5 +1,5 @@
 import { applyLocale, setLang, t } from './i18n.ts'
-import { createGraphView, graphHint } from './graph-view.ts'
+import { createGraphView, graphColor, graphHint } from './graph-view.ts'
 import { createSuggestField } from './suggest-field.ts'
 import type { Events, GraphTabState, Input, Output, RequestName } from './protocol.ts'
 
@@ -26,6 +26,9 @@ const hint = byId<HTMLElement>('graph-hint')
 const feedback = byId<HTMLElement>('graph-feedback')
 const depth = byId<HTMLSelectElement>('graph-depth')
 const hubs = byId<HTMLInputElement>('graph-hubs')
+const color = byId<HTMLSelectElement>('graph-color')
+const arrows = byId<HTMLInputElement>('graph-arrows')
+const unresolved = byId<HTMLInputElement>('graph-unresolved')
 const nameFilter = byId<HTMLInputElement>('graph-highlight')
 const toolbar = byId<HTMLFieldSetElement>('graph-toolbar')
 const scopes = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-scope]'))
@@ -78,6 +81,9 @@ function decode(content: TextContent): GraphTabState | null {
       folder: typeof value.folder === 'string' ? value.folder : null,
       depth: value.depth === 2 ? 2 : 1,
       hideHubs: value.hideHubs !== false,
+      colorBy: graphColor(value.colorBy),
+      arrows: value.arrows === true,
+      unresolved: value.unresolved === true,
       highlight: Array.isArray(value.highlight) ? value.highlight.filter((path) => typeof path === 'string') : undefined,
     }
   } catch {
@@ -106,6 +112,10 @@ async function replace(next: GraphTabState | null): Promise<void> {
   if (next) {
     depth.value = String(next.depth ?? 1)
     hubs.checked = next.hideHubs !== false
+    color.value = graphColor(next.colorBy)
+    arrows.checked = next.arrows === true
+    unresolved.checked = next.unresolved === true
+    graph.style(graphColor(color.value), arrows.checked)
     folder.set(next.folder == null ? null : { value: next.folder, label: next.folder || t('root_folder') })
     folder.setOptions([])
     void loadFolders(next)
@@ -138,7 +148,11 @@ async function render(): Promise<void> {
     return
   }
   const { root, scope, focus, depth, folder: selectedFolder, hideHubs } = current
-  const input: Input<'vault.graph'> = { root, focus: scope === 'local' ? focus : null, depth, folder: scope === 'global' ? selectedFolder : null, hideHubs }
+  const input: Input<'vault.graph'> = {
+    root, focus: scope === 'local' ? focus ?? null : null,
+    depth: depth ?? 1, folder: scope === 'global' ? selectedFolder ?? null : null,
+    hideHubs: hideHubs !== false, unresolved: current.unresolved === true,
+  }
   try {
     const data = await orca.plugin.request('vault.graph', input)
     if (token !== graphToken) return
@@ -164,6 +178,17 @@ depth.addEventListener('change', () => {
 hubs.addEventListener('change', () => {
   if (!state) return
   state.hideHubs = hubs.checked
+  void render()
+})
+for (const control of [color, arrows]) control.addEventListener('change', () => {
+  if (!state) return
+  state.colorBy = graphColor(color.value)
+  state.arrows = arrows.checked
+  graph.style(state.colorBy, state.arrows)
+})
+unresolved.addEventListener('change', () => {
+  if (!state) return
+  state.unresolved = unresolved.checked
   void render()
 })
 nameFilter.addEventListener('input', () => graph.highlight(highlighted, nameFilter.value))

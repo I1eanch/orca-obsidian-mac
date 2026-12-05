@@ -25,15 +25,17 @@ export function createEntry(
 const GRAPH_TAB_FILE = '.orca-obsidian.orcagraph'
 
 export function graphTabState(root: string, input: Input<'vault.graphTab'>): Input<'vault.graphTab'> {
-  const { scope, focus, depth, folder, hideHubs, highlight } = input
+  const { scope, focus, depth, folder, hideHubs, highlight, colorBy, arrows, unresolved } = input
   if ((scope !== 'local' && scope !== 'global') ||
     (focus != null && typeof focus !== 'string') || (folder != null && typeof folder !== 'string') ||
     (depth !== undefined && depth !== 1 && depth !== 2) ||
     (hideHubs !== undefined && typeof hideHubs !== 'boolean') ||
+    (colorBy !== undefined && colorBy !== 'folder' && colorBy !== 'type' && colorBy !== 'status') ||
+    (arrows !== undefined && typeof arrows !== 'boolean') || (unresolved !== undefined && typeof unresolved !== 'boolean') ||
     (highlight !== undefined && (!Array.isArray(highlight) || [...highlight].some((path) => typeof path !== 'string')))) {
     throw vaultError('invalid_params', 'invalid graph tab settings')
   }
-  return { root, scope, focus, depth, folder, hideHubs, highlight }
+  return { root, scope, focus, depth, folder, hideHubs, highlight, colorBy, arrows, unresolved }
 }
 
 export function writeGraphTab(state: Input<'vault.graphTab'>): string {

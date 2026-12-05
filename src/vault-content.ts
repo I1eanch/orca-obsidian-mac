@@ -4,6 +4,7 @@ import { ignoredWikiRanges, matchesHealthGlob, readHealthSettings } from './heal
 import { ATTACHMENT, noteName, resolveTarget, type LinkIndex } from './links.ts'
 import { IMAGE_EXT } from './markdown.ts'
 import { frontmatter, inTable, maskCode, sourceLinks } from './markdown-source.ts'
+import { noteProperties } from './note-properties.ts'
 import type { HealthIssue, Output } from './protocol.ts'
 import { isInside } from './tree.ts'
 import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
@@ -11,7 +12,7 @@ import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
 const orcaKey = (value: string): string => value.normalize('NFC').trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').toLowerCase()
 
 export function vaultHealth(root: string, index: LinkIndex): Output<'vault.health'> {
-  const { orphanIgnore, linkIgnoreFiles, linkIgnoreFrontmatter } = readHealthSettings(root)
+  const { orphanIgnore, linkIgnoreFiles, linkIgnoreFrontmatter, requiredFrontmatter, indexes } = readHealthSettings(root)
   const issues: HealthIssue[] = []
   const existing = new Map<string, boolean>()
   const byPath = new Map(index.files.map(({ path }, i) => [pathKey(path), i]))
@@ -25,6 +26,10 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
     const name = stem.slice(stem.lastIndexOf('/') + 1)
     orcaNames.set(name, !orcaNames.has(name))
   }
+  const indexRules = indexes.map((rule) => {
+    const source = byPath.get(pathKey(join(root, rule.index)))
+    return { ...rule, source, links: source === undefined ? undefined : new Set(index.out[source]) }
+  })
   const rootBase = join(root, '_')
   function hasFile(path: string): boolean {
     const key = pathKey(path)
@@ -96,6 +101,21 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
       }
       issues.push({ kind, note: path, line, target })
     }
+    emptySections(text, path, issues)
+    const file = index.files[i]
+    for (const rule of requiredFrontmatter) {
+      if (!matchesHealthGlob(rule.files, rel) || matchesHealthGlob(rule.ignore, rel)) continue
+      const properties = noteProperties(file)
+      for (const field of rule.fields) {
+        const alternatives = Array.isArray(field) ? field : [field]
+        if (alternatives.some((name) => properties.get(name)?.some((value) => value.length > 0))) continue
+        issues.push({ kind: 'missing-property', note: path, line: 1, target: alternatives.join(' | ') })
+      }
+    }
+    for (const rule of indexRules) {
+      if (rule.source === i || rule.links?.has(i) || !matchesHealthGlob(rule.files, rel) || matchesHealthGlob(rule.ignore, rel)) continue
+      issues.push({ kind: 'not-indexed', note: path, line: 0, target: rule.index })
+    }
   })
   index.files.forEach(({ path, rel }, i) => {
     if (!linked[i] && !rel.startsWith('Ежедневник/') && !rel.split('/').some((segment) => segment.startsWith('_')) &&
@@ -104,6 +124,49 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
     }
   })
   return { issues, notes: index.files.length }
+}
+
+const HEADINGS = /^ {0,3}(?:(#{1,6})(?:[ \t]+[^\r\n]*|(?=\r?$))|[^#>\s\0][^\r\n]*\r?\n {0,3}(=+|-+)[ \t]*(?=\r?$))/gm
+
+function headingTitle(row: string, atx: boolean): string {
+  return atx ? row.trim().replace(/^#{1,6}[ \t]*/, '').replace(/\s+#+\s*$/, '') : row.trim()
+}
+
+function emptySections(text: string, path: string, issues: HealthIssue[]) {
+  if (!/[#=-]/.test(text)) return
+  const bodyAt = frontmatter(text)?.end ?? 0
+  const body = text.slice(bodyAt)
+  const stack: { depth: number; end: number; at: number; atx: boolean }[] = []
+  const empty: { end: number; at: number; atx: boolean }[] = []
+  let cursor = 0
+  let contentAt = -1
+  // Код не создаёт заголовков, но сам блок считается содержимым.
+  for (const match of maskCode(body, '\0').matchAll(HEADINGS)) {
+    const depth = match[1]?.length ?? (match[2][0] === '=' ? 1 : 2)
+    const at = match.index
+    if (/\S/.test(body.slice(cursor, at))) contentAt = cursor
+    while (stack.length && stack.at(-1)!.depth >= depth) {
+      const prior = stack.pop()!
+      if (contentAt < prior.end) empty.push(prior)
+    }
+    cursor = at + match[0].length
+    stack.push({ depth, at, end: cursor, atx: !!match[1] })
+  }
+  if (stack.length && /\S/.test(body.slice(cursor))) contentAt = cursor
+  for (const prior of stack) if (contentAt < prior.end) empty.push(prior)
+  let line = 0
+  let nextLine = 0
+  for (const heading of empty.sort((a, b) => a.at - b.at)) {
+    const at = heading.at + bodyAt
+    while (nextLine >= 0 && nextLine <= at) {
+      line++
+      const newline = text.indexOf('\n', nextLine)
+      nextLine = newline < 0 ? -1 : newline + 1
+    }
+    const newline = body.indexOf('\n', heading.at)
+    const row = body.slice(heading.at, newline < 0 ? body.length : newline)
+    issues.push({ kind: 'empty-section', note: path, line, target: headingTitle(row, heading.atx) })
+  }
 }
 
 const EMBED_LIMIT = 200_000
@@ -118,7 +181,7 @@ function sectionKey(value: string): string {
 
 function section(body: string, target: string): string | undefined {
   const key = sectionKey(target)
-  const headings = /^ {0,3}(?:(#{1,6})(?:[ \t]+[^\r\n]*|(?=\r?$))|[^#>\s][^\r\n]*\r?\n {0,3}(=+|-+)[ \t]*(?=\r?$))/gm
+  const headings = HEADINGS
   let start = -1
   let level = 0
   for (const heading of maskCode(body).matchAll(headings)) {
@@ -129,7 +192,7 @@ function section(body: string, target: string): string | undefined {
     }
     const newline = body.indexOf('\n', heading.index)
     const row = body.slice(heading.index, newline < 0 ? body.length : newline)
-    const title = heading[1] ? row.trim().replace(/^#{1,6}[ \t]*/, '').replace(/\s+#+\s*$/, '') : row
+    const title = headingTitle(row, !!heading[1])
     if (sectionKey(title) === key) {
       start = heading.index
       level = depth

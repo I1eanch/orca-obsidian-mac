@@ -60,7 +60,9 @@ test('graphTab сохраняет настройки и открывает фа�
     { method: 'workspace.open', params: { workspaceId: 'nearest' } },
     { method: 'editor.open', params: { workspaceId: 'nearest', path: join(basename(root), file) } },
   ])
-  const second = { scope: 'global', highlight: [first.focus] } satisfies Omit<Input<'vault.graphTab'>, 'root'>
+  const second = {
+    scope: 'global', highlight: [first.focus], colorBy: 'status', arrows: true, unresolved: true,
+  } satisfies Omit<Input<'vault.graphTab'>, 'root'>
   const previous = `other\r\n${file}  \t`
   writeFileSync(join(root, '.gitignore'), previous)
   await request('vault.graphTab', { ...second, unexpected: 'не сохранять' } as typeof second)
@@ -78,6 +80,7 @@ test('graphTab не пишет настройки с неверными типа
   const { root, request } = fixture(t, () => ({ workspaces: [{ id: 'root', path: root, hostId: null }] }))
   for (const fields of [
     { scope: 'all' }, { depth: 3 }, { hideHubs: 1 }, { focus: false }, { folder: [] }, { highlight: 'путь' }, { highlight: [false] },
+    { colorBy: 'tag' }, { arrows: 'yes' }, { unresolved: 1 },
   ]) {
     const input = { scope: 'global', ...fields } as Omit<Input<'vault.graphTab'>, 'root'>
     await assert.rejects(async () => request('vault.graphTab', input), { code: 'invalid_params' })

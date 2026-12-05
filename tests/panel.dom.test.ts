@@ -16,7 +16,7 @@ const INBOX_ITEM = `${INBOX}/Разобрать.md`
 const TEMPLATE = `${ROOT}/Шаблоны/План проекта.md`
 const projectText = [
   '---', 'tags: [work, planning]', 'status: active', 'date: 2026-04-01', 'owner: Maria', '---',
-  '# Альфа', '  - [ ] проверить  ', '## Сроки', 'текст <img src=x> СРОКИ ТОЧНО',
+  '# Альфа', '  - [ ] проверить  ', '## Сроки', 'НЕТОЧНО, но ТОЧНО <img src=x> СРОКИ СВЕРЕНЫ',
   '### Последние изменения', '[[План#ВСЕ СРОКИ|Перейти к срокам]]', '![[План#Все сроки]]', '![[Альфа]]',
 ].join('\r\n')
 const planExcerpt = '## Все сроки\nСроки уточнены.\n- [ ] подтвердить\n![[Альфа]]'
@@ -127,12 +127,15 @@ test('панель открывает и редактирует заметки, 
     'vault.findNote': ({ name }) => ({ path: [...notes.keys()].find((path) => asHit(path).name === name) ?? null }),
     'vault.search': (input) => {
       searchInputs.push(input)
-      const query = input.query.toLowerCase()
+      const words = input.query.normalize('NFC').toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []
       return { results: [...notes].flatMap(([path, text]) => {
         const hit = asHit(path)
         if (input.folder != null && input.folder !== hit.folder || input.tag && !text.includes(input.tag) || input.status && !text.includes(input.status)) return []
-        const snippet = query ? text.split(/\r?\n/).find((line) => line.toLowerCase().includes(query)) : null
-        return snippet != null || !query ? [{ ...hit, snippet: snippet ?? null }] : []
+        const snippet = words.length ? text.split(/\r?\n/).find((line) => {
+          const lineWords = line.normalize('NFC').toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? []
+          return words.every((word) => lineWords.some((token) => token.startsWith(word)))
+        }) : null
+        return snippet != null || !words.length ? [{ ...hit, snippet: snippet ?? null }] : []
       }) }
     },
     'vault.switcher': ({ query }) => ({ results: [PLAN, PROJECT_PLAN, ALPHA].filter((path) => asHit(path).name.toLowerCase().includes(query.toLowerCase())).map(asHit) }),
@@ -151,6 +154,9 @@ test('панель открывает и редактирует заметки, 
       : { path: ALPHA, name: 'Альфа', text: read(ALPHA) },
     'vault.health': () => ({
       issues: [
+        { kind: 'not-indexed', note: ALPHA, target: 'Проекты/_Индекс.md', line: 0 },
+        { kind: 'missing-property', note: ALPHA, target: 'type', line: 0 },
+        { kind: 'empty-section', note: ALPHA, target: 'Последние изменения', line: 11 },
         { kind: 'orca-link', note: ALPHA, target: 'План', line: 12 },
         { kind: 'broken-image', note: ALPHA, target: healthIssue, line: 4 },
         { kind: 'broken-link', note: ALPHA, target: 'Потеряна', line: 14 },
@@ -159,9 +165,17 @@ test('панель открывает и редактирует заметки, 
     }),
     'vault.graph': (input) => {
       graphInputs.push(input)
+      const nodes: Output<'vault.graph'>['nodes'] = [
+        { name: 'Альфа', path: ALPHA, group: 'Проекты', degree: input.unresolved ? 2 : 1, type: 'Проект', status: 'В работе' },
+        { name: 'План', path: PLAN, group: '', degree: 1, type: null, status: null },
+      ]
+      const edges: [number, number][] = [[0, 1]]
+      if (input.unresolved) {
+        nodes.push({ name: 'Черновик', path: '', group: '', degree: 1, type: null, status: null, missing: true })
+        edges.push([0, 2])
+      }
       return {
-        nodes: [{ name: 'Альфа', path: ALPHA, group: 'Проекты', degree: 1 }, { name: 'План', path: PLAN, group: '', degree: 1 }],
-        edges: [[0, 1]], focus: input.focus ? 0 : null, total: notes.size,
+        nodes, edges, focus: input.focus ? 0 : null, total: notes.size,
       }
     },
     'vault.graphTab': (input) => {
@@ -233,7 +247,7 @@ test('панель открывает и редактирует заметки, 
     },
   }
   const events = new Map<keyof Events, (payload: Events[keyof Events]) => void>()
-  const storage = new Map<string, unknown>([['lang', 'en'], ['vaultState', {
+  const storage = new Map<string, unknown>([['lang', 'en'], ['graphPreferences', { colorBy: 'status', arrows: false, unresolved: false }], ['vaultState', {
     current: ROOT, vaults: [{ path: ROOT, name: 'Test vault' }, { path: OTHER_ROOT, name: 'Other vault' }],
   }]])
   Object.assign(window, { orca: {
@@ -313,6 +327,10 @@ test('панель открывает и редактирует заметки, 
   click('#graph-full')
   await until(() => fullscreenInputs.length === 1 && !element<HTMLButtonElement>('#graph-full').disabled, 'граф во вкладке без поиска')
   assert.equal('highlight' in fullscreenInputs[0], false)
+  assert.equal(fullscreenInputs[0].colorBy, 'status', 'режим цвета восстановлен из хранилища панели')
+  await until(() => content('#graph-legend')?.includes('В работе'), 'цвет по сохранённому статусу')
+  assert.ok(content('#graph-legend')?.includes('No status'))
+  assert.equal(document.querySelector('#graph .graph-edge[marker-end]'), null)
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'а', code: 'KeyF', metaKey: true, bubbles: true }))
   const search = element<HTMLInputElement>('#search-input')
   assert.equal(document.activeElement, search)
@@ -330,9 +348,42 @@ test('панель открывает и редактирует заметки, 
   click('[data-tab="graph"]')
   await until(() => document.querySelector('.graph-node.matched[aria-label="Альфа"]'), 'результат поиска выделен на графе')
   assert.ok(document.querySelector('.graph-node.dimmed[aria-label="План"]'))
+  const graphColor = element<HTMLSelectElement>('#graph-color')
+  graphColor.value = 'type'
+  change(graphColor)
+  assert.deepEqual(Array.from(document.querySelectorAll('#graph-legend button'), (button) => button.textContent), ['Проект', 'No type'])
+  assert.equal(document.querySelector('.graph-node[aria-label="План"] circle:not(.hit)')?.getAttribute('fill'), 'var(--muted)')
+  click('#graph-arrows')
+  const arrowEdge = document.querySelector('#graph .graph-edge[marker-end]')!
+  assert.equal(arrowEdge.getAttribute('marker-end'), 'url(#graph-arrow)')
+  const targetCircle = document.querySelector('.graph-node[aria-label="План"] circle:not(.hit)')!
+  const tipDistance = Math.hypot(
+    Number(arrowEdge.getAttribute('x2')) - Number(targetCircle.getAttribute('cx')),
+    Number(arrowEdge.getAttribute('y2')) - Number(targetCircle.getAttribute('cy')),
+  )
+  assert.ok(Math.abs(tipDistance - Number(targetCircle.getAttribute('r')) - 1) < 0.2, 'наконечник заканчивается у края цели')
+  click('#graph-unresolved')
+  await until(() => document.querySelector('.graph-node.missing'), 'несозданный узел показан')
+  assert.equal(graphInputs.at(-1)?.unresolved, true)
+  const unresolved = document.querySelector('.graph-node.missing')!
+  assert.equal(unresolved.querySelector('circle:not(.hit)')?.getAttribute('fill'), 'none')
+  assert.equal(unresolved.getAttribute('role'), null)
+  const beforeMissingClick = content('#status')
+  unresolved.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  await pause(0)
+  assert.equal(content('#viewer-title'), 'Альфа')
+  assert.equal(content('#status'), beforeMissingClick, 'несозданный узел не запрашивает чтение заметки')
+  assert.deepEqual(storage.get('graphPreferences'), { colorBy: 'type', arrows: true, unresolved: true })
   click('#graph-full')
   await until(() => fullscreenInputs.length === 2, 'граф во вкладке с поиском')
-  assert.deepEqual(fullscreenInputs[1], { root: ROOT, scope: 'local', focus: ALPHA, depth: 1, folder: null, hideHubs: true, highlight: [ALPHA] })
+  assert.deepEqual(fullscreenInputs[1], {
+    root: ROOT, scope: 'local', focus: ALPHA, depth: 1, folder: null, hideHubs: true, highlight: [ALPHA],
+    colorBy: 'type', arrows: true, unresolved: true,
+  })
+  click('#graph-unresolved')
+  click('#graph-arrows')
+  graphColor.value = 'folder'
+  change(graphColor)
   click('[data-tab="notes"]')
 
   const folderFilter = type('#search-folder', 'ект')
@@ -341,9 +392,9 @@ test('панель открывает и редактирует заметки, 
   assert.equal(folderFilter.value, 'Проекты')
   assert.equal(searchInputs.at(-1)?.folder, 'Проекты')
 
-  type('#search-input', 'сроки точно')
+  type('#search-input', 'сроки, точно сверё')
   await until(() => document.querySelector('#search-results mark'), 'подсвечен сниппет')
-  assert.equal(content('#search-results mark'), 'СРОКИ ТОЧНО')
+  assert.deepEqual(Array.from(document.querySelectorAll('#search-results mark'), (mark) => mark.textContent), ['ТОЧНО', 'СРОКИ', 'СВЕРЕ'])
   assert.match(content('#search-results .result-snippet')!, /<img src=x>/)
   assert.equal(document.querySelector('#search-results img'), null)
 
@@ -358,7 +409,7 @@ test('панель открывает и редактирует заметки, 
   type('#search-tag', 'anni')
 
   const added = `${PROJECTS}/Новая.md`
-  notes.set(added, '# Новая\n#scanning\nСроки точно подтверждены.')
+  notes.set(added, '# Новая\n#scanning\nСроки точно сверены.')
   events.get('vault.changed')!({ root: ROOT, paths: [added] })
   await until(() => content('#search-tag-suggestions')?.includes('scanning'), 'событие обновило открытую подсказку')
   await until(() => content('#search-count') === 'Results shown: 2', 'событие обновило счётчик результатов')
@@ -420,8 +471,16 @@ test('панель открывает и редактирует заметки, 
   await until(() => content('#health-results')?.includes('Фото.png'), 'проверка показала проблему')
   assert.match(content('#health-results')!, /Missing images \(1\).*Альфа.*Фото\.png.*Line 4/s)
   const problemGroups = Array.from(document.querySelectorAll('#health-results summary'))
-  assert.deepEqual(problemGroups.map((summary) => summary.textContent), ['Missing images (1)', 'Broken links (1)', 'Links Orca cannot open (1)'])
+  assert.deepEqual(problemGroups.map((summary) => summary.textContent), [
+    'Missing images (1)', 'Broken links (1)', 'Links Orca cannot open (1)',
+    'Empty sections (1)', 'Missing required property (1)', 'Not in index (1)',
+  ])
   assert.equal(problemGroups[2].getAttribute('title'), 'Use the full path from the vault root: [[Folder/Note|label]]; in tables, omit the label: [[Folder/Note]]')
+  assert.match(problemGroups[3].getAttribute('title')!, /Add content/)
+  assert.match(problemGroups[4].getAttribute('title')!, /frontmatter/)
+  assert.match(problemGroups[5].getAttribute('title')!, /listed index/)
+  click('#health-results [data-kind="empty-section"] .note')
+  await until(() => scrolledTo === 'heading-последниеизменения', 'пустой раздел открывается у заголовка')
   healthIssue = 'Новый файл.svg'
   click('#health-refresh')
   await until(() => content('#health-results')?.includes(healthIssue), 'перепроверка обновила проблему')

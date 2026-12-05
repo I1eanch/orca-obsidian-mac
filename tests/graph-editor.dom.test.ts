@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
 import { Window } from 'happy-dom'
-import type { Events, GraphTabState, Input } from '../src/protocol.ts'
+import type { Events, GraphTabState, Input, Output } from '../src/protocol.ts'
 
 const root = '/test-vault'
 const alpha = `${root}/Проекты/Альфа.md`
@@ -29,7 +29,7 @@ test('редактор строит граф документа, открыва�
 
   type Content = { kind: 'text'; text: string }
   type State = GraphTabState | null
-  const initial: GraphTabState = { root, scope: 'local', focus: alpha, depth: 2, hideHubs: true, highlight: [plan] }
+  const initial: GraphTabState = { root, scope: 'local', focus: alpha, depth: 2, hideHubs: true, highlight: [plan], colorBy: 'type', arrows: true }
   const foreign: GraphTabState = { root: `${root}-backup`, scope: 'global' }
   const requestRoots: string[] = []
   const graphCalls: Input<'vault.graph'>[] = []
@@ -71,9 +71,17 @@ test('редактор строит граф документа, открыва�
         }
         if (name === 'vault.graph') {
           graphCalls.push(input)
+          const nodes: Output<'vault.graph'>['nodes'] = [
+            { path: alpha, name: alphaName, group: 'Проекты', degree: 1, type: 'Проект', status: 'В работе' },
+            { path: plan, name: 'План', group: '', degree: 1, type: null, status: null },
+          ]
+          const edges: Output<'vault.graph'>['edges'] = [[0, 1]]
+          if ('unresolved' in input && input.unresolved) {
+            nodes.push({ path: '', name: 'Черновик', group: '', degree: 1, type: null, status: null, missing: true })
+            edges.push([1, 2])
+          }
           return {
-            nodes: [{ path: alpha, name: alphaName, group: 'Проекты', degree: 1 }, { path: plan, name: 'План', group: '', degree: 1 }],
-            edges: [[0, 1]], focus: 'focus' in input && input.focus ? 0 : null, total: 2,
+            nodes, edges, focus: 'focus' in input && input.focus ? 0 : null, total: 2,
           }
         }
         assert.fail(`Неожиданный запрос ${name}`)
@@ -93,9 +101,22 @@ test('редактор строит граф документа, открыва�
   assert.ok(replace)
   replace({ kind: 'text', text: JSON.stringify({ ...initial, root: `${root}/` }) })
   await until(() => document.querySelector('.graph-node.matched[aria-label="План"]'))
-  assert.deepEqual(graphCalls[0], { root, focus: alpha, depth: 2, folder: null, hideHubs: true })
+  assert.deepEqual(graphCalls[0], { root, focus: alpha, depth: 2, folder: null, hideHubs: true, unresolved: false })
+  assert.deepEqual(Array.from(document.querySelectorAll('#graph-legend button'), (button) => button.textContent), ['Проект', 'No type'])
+  assert.ok(document.querySelector('.graph-edge[marker-end]'))
   assert.ok(document.querySelector('.graph-node.dimmed[aria-label="Альфа"]'))
   document.querySelector('.graph-node[aria-label="План"]')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
+  assert.deepEqual(opened, [{ root, path: plan }])
+  const color = document.querySelector<InstanceType<typeof window.HTMLSelectElement>>('#graph-color')!
+  color.value = 'status'
+  color.dispatchEvent(new window.Event('change'))
+  assert.deepEqual(Array.from(document.querySelectorAll('#graph-legend button'), (button) => button.textContent), ['В работе', 'No status'])
+  document.querySelector<InstanceType<typeof window.HTMLInputElement>>('#graph-arrows')!.click()
+  assert.equal(document.querySelector('.graph-edge[marker-end]'), null)
+  document.querySelector<InstanceType<typeof window.HTMLInputElement>>('#graph-unresolved')!.click()
+  await until(() => document.querySelector('.graph-node.missing'))
+  assert.equal(graphCalls.at(-1)?.unresolved, true)
+  document.querySelector('.graph-node.missing')!.dispatchEvent(new window.MouseEvent('click', { bubbles: true }))
   assert.deepEqual(opened, [{ root, path: plan }])
 
   document.querySelector<InstanceType<typeof window.HTMLButtonElement>>('[data-scope="global"]')!.click()

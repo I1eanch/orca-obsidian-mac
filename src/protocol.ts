@@ -11,8 +11,13 @@ export type SearchHit = NoteHit & { snippet: string | null }
 /**
  * orca-link — [[…]]-ссылка, которую плагин находит, а редактор Orca нет: путь с «/», которого нет от корня
  * базы (Orca не ищет по суффиксу), или имя без пути, совпадающее у нескольких заметок (Orca: ambiguous).
+ *
+ * 0.11.0: empty-section — заголовок без содержимого до следующего заголовка того же/высшего уровня или конца
+ * (target — текст заголовка); missing-property — нет обязательного поля frontmatter (target — имя поля);
+ * not-indexed — заметка подпадает под правило индекса, но индекс на неё не ссылается (target — путь индекса).
+ * Правила двух последних — в `.orca-obsidian.json` → health.requiredFrontmatter / health.indexes.
  */
-export type HealthKind = 'broken-image' | 'broken-link' | 'wiki-image' | 'orphan' | 'orca-link'
+export type HealthKind = 'broken-image' | 'broken-link' | 'wiki-image' | 'orphan' | 'orca-link' | 'empty-section' | 'missing-property' | 'not-indexed'
 /** line — номер строки с 1 (0 для orphan), target — текст ссылки как в заметке. */
 export type HealthIssue = { kind: HealthKind; note: string; line: number; target: string }
 
@@ -30,7 +35,11 @@ export type Requests = {
   'vault.pickFolder': { input: Record<string, never>; output: { path: string | null } }
 
   // ── расширены ──
-  /** query пустой допустим, если задан хотя бы один фильтр. Не больше 50 результатов, сначала совпадения в имени. */
+  /**
+   * query пустой допустим, если задан хотя бы один фильтр. Не больше 50 результатов.
+   * 0.11.0: query делится на слова (ё=е, NFC, без регистра); заметка подходит, если в имени или тексте есть
+   * все слова в любом порядке. Порядок — BM25 (k1=1.5, b=0.75) по тексту + бонус за слова в имени и за точную фразу.
+   */
   'vault.search': {
     input: { root: string; query: string; folder?: string | null; tag?: string | null; status?: string | null }
     output: { results: SearchHit[] }
@@ -39,9 +48,11 @@ export type Requests = {
    * focus — путь заметки → локальный граф (depth 1 или 2, до 80 узлов), иначе общий граф
    * (до 150 узлов) по папке верхнего уровня folder (null — вся база). hideHubs убирает служебные
    * хабы: заметки, чьё имя начинается с «_» (индексы), кроме самой focus.
+   * 0.11.0: unresolved — добавить узлы несозданных заметок (GraphNode.missing, path '' , group ''),
+   * на которые ссылаются показанные заметки (до 60). Рёбра направлены: [откуда, куда].
    */
   'vault.graph': {
-    input: { root: string; focus?: string | null; depth?: 1 | 2; folder?: string | null; hideHubs?: boolean }
+    input: { root: string; focus?: string | null; depth?: 1 | 2; folder?: string | null; hideHubs?: boolean; unresolved?: boolean }
     output: GraphData
   }
 
@@ -130,7 +141,13 @@ export type GraphTabState = {
   hideHubs?: boolean
   /** Пути заметок для подсветки (результаты поиска в панели). */
   highlight?: string[]
+  /** 0.11.0: цвет узлов, стрелки направления, несозданные заметки. */
+  colorBy?: GraphColorBy
+  arrows?: boolean
+  unresolved?: boolean
 }
+/** Цвет узла: папка верхнего уровня, frontmatter `type` или `status`. */
+export type GraphColorBy = 'folder' | 'type' | 'status'
 
 export type RequestName = keyof Requests
 export type Input<K extends RequestName> = Requests[K]['input']

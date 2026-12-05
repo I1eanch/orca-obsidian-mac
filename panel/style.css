@@ -526,6 +526,15 @@ h1 {
   transition: opacity 0.15s;
 }
 
+.graph-arrow {
+  fill: context-stroke;
+  stroke: none;
+}
+
+.graph-node.missing {
+  cursor: inherit;
+}
+
 .graph-node circle {
   stroke: Canvas;
   stroke-width: 1;
@@ -1187,6 +1196,12 @@ mark {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  background: var(--group-color);
+}
+
+.graph-group.missing > span {
+  background: transparent;
+  border: 1px dashed var(--muted);
 }
 
 .graph-group[aria-pressed='true'] {
@@ -1209,6 +1224,13 @@ mark {
 .graph-node.matched circle:not(.hit) {
   stroke: var(--accent);
   stroke-width: 2;
+}
+
+.graph-node.missing circle:not(.hit) {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 1.6 1.6;
 }
 
 .graph-full {

@@ -563,3 +563,90 @@ test('health находит экранированную подпись в та�
     { kind: 'orca-link', note, line: 3, target: 'Раздел/План' },
   ])
 })
+
+test('BM25 учитывает редкость слова по всей базе, а не частоту под фильтром', (t) => {
+  const { put, request } = fixture(t)
+  const rare = put('Отбор/Результат Б.md', 'аудита шкала шкала шкала шкала ёлочка ёлочка ёлочка')
+  const common = put('Отбор/Результат А.md', 'аудита аудита аудита аудита шкала шкала шкала ёлочка')
+  put('Отбор/Только аудит.md', 'обычный аудит')
+  put('Отбор/Только ёлочка.md', 'редкая ёлочка')
+  put('Отбор/Спрятано в YAML.md', '---\nsummary: аудит ёлочка\n---\n')
+  for (let i = 0; i < 15; i++) put(`Фон/Документ ${i}.md`, 'аудита аудита')
+  const matched = request('vault.search', { query: 'ЕЛОЧК аудит', folder: 'Отбор' }).results
+  assert.deepEqual(matched.map(({ path }) => path), [rare, common])
+  assert.match(matched[0].snippet!, /^аудита.*ёлочка$/)
+})
+
+test('поиск предпочитает точную фразу и вставляет её в сниппет, а не раннее слово', (t) => {
+  const { put, request } = fixture(t)
+  const outOfOrder = put('Первая.md', 'особый случай\nчай зелёный\nнейтральный фон')
+  const phrase = put('Вторая.md', 'особый зелёный\nслучай\nпо-настоящему зелёный чай')
+  const title = put('Зелёный чай.md', 'итоги')
+  const results = request('vault.search', { query: 'зеленый чай' }).results
+  assert.deepEqual(results.map(({ path }) => path), [title, phrase, outOfOrder])
+  assert.equal(results[0].snippet, null)
+  assert.equal(results[1].snippet, 'по-настоящему зелёный чай')
+  assert.equal(results[2].snippet, 'чай зелёный')
+})
+
+test('совпадение с названием выше любого текста, даже при 60 текстах с частым словом', (t) => {
+  const { put, request } = fixture(t)
+  for (let i = 0; i < 60; i++) put(`Тексты/Отчёт ${i}.md`, 'аудит '.repeat(20))
+  const partial = put('Архив/PAI аудит системы.md', 'итоги')
+  const exact = put('Архив/Аудит.md', 'заметка без этого слова в тексте')
+  const results = request('vault.search', { query: 'аудит' }).results
+  assert.deepEqual(results.slice(0, 2).map(({ path }) => path), [exact, partial])
+})
+
+test('health проверяет пустые разделы, включая Setext и конец файла, но игнорирует заголовки в YAML и коде', (t) => {
+  const { put, request } = fixture(t)
+  const note = put('_Разделы.md', [
+    '---', 'title: Пример', '# Скрыто', '---', '# Родитель', '## Ребёнок', 'Есть текст', '',
+    'Пустой Setext', '-------------', '', '## С кодом', '```md', '## Не заголовок', '```', '',
+    '## Перед соседним ##', ' ', '## Последний',
+  ].join('\r\n'))
+  put('.orca-obsidian.json', JSON.stringify({ health: { linkIgnoreFiles: ['*.md'] } }))
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'empty-section', note, line: 9, target: 'Пустой Setext' },
+    { kind: 'empty-section', note, line: 17, target: 'Перед соседним' },
+    { kind: 'empty-section', note, line: 19, target: 'Последний' },
+  ])
+})
+
+test('health проверяет обязательные свойства и обратные ссылки из настроенного индекса', (t) => {
+  const { put, request } = fixture(t)
+  put('Проекты/_Индекс.md', '[[Проекты/Есть]] [Не wiki](Нет.md)\n`[[Проекты/Нет]]`')
+  const good = put('Проекты/Есть.md', '---\ntitle: Идея\nupdated: 2026-01-02\n---\n[[Архив/Проекты]]')
+  const bad = put('Проекты/Нет.md', '---\ntitle: "  "\ndate: []\nupdated: null\n---')
+  put('Архив/Проекты.md', '[[Проекты/Нет]]')
+  put('Проекты/Архив/Не проверять.md', 'Не подпадает')
+  put('.orca-obsidian.json', JSON.stringify({ health: {
+    linkIgnoreFiles: ['Проекты/**'],
+    requiredFrontmatter: [{ files: ['Проекты/**'], ignore: ['Проекты/Архив/**', 'Проекты/_Индекс.md'], fields: ['title', ['date', 'updated']] }],
+    indexes: [
+      { index: 'Проекты/_Индекс.md', files: ['Проекты/**'], ignore: ['Проекты/Архив/**'] },
+      { index: 'Проекты/Нет второго индекса.md', files: ['Проекты/Есть.md'] },
+    ],
+  } }))
+  assert.deepEqual(request('vault.health', {}).issues.filter(({ kind }) => kind === 'missing-property' || kind === 'not-indexed')
+    .sort((a, b) => a.note.localeCompare(b.note)), [
+      { kind: 'not-indexed', note: good, line: 0, target: 'Проекты/Нет второго индекса.md' },
+      { kind: 'missing-property', note: bad, line: 1, target: 'title' },
+      { kind: 'missing-property', note: bad, line: 1, target: 'date | updated' },
+      { kind: 'not-indexed', note: bad, line: 0, target: 'Проекты/_Индекс.md' },
+    ])
+})
+
+test('health отклоняет неверные поля правил с путём к настройке', (t) => {
+  const { put, request } = fixture(t)
+  const scenarios = [
+    [{ requiredFrontmatter: [{ files: ['*.md'], fields: [[]] }] }, /requiredFrontmatter\[0\]\.fields/],
+    [{ requiredFrontmatter: [{ fields: ['title'] }] }, /requiredFrontmatter\[0\]\.files/],
+    [{ indexes: [{ index: '../Индекс.md', files: ['*.md'] }] }, /indexes\[0\]\.index/],
+    [{ indexes: [{ index: 'Индекс.md', files: ['*.md'], ignore: [1] }] }, /indexes\[0\]\.ignore/],
+  ] as const
+  for (const [health, message] of scenarios) {
+    put('.orca-obsidian.json', JSON.stringify({ health }))
+    assert.throws(() => request('vault.health', {}), { code: 'invalid_params', message })
+  }
+})

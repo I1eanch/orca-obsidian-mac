@@ -65,8 +65,7 @@ test('локальный граф: заметка в центре, соседи 
   assert.equal(graph.focus, 0)
   assert.deepEqual(graph.nodes.map((n) => n.name).sort(), ['center', 'in', 'out'])
   assert.equal(graph.nodes[0].group, 'Work')
-  for (const [a, b] of graph.edges) assert.ok(a < graph.nodes.length && b < graph.nodes.length)
-  assert.equal(graph.edges.length, 2)
+  assert.deepEqual(graph.edges.map(([from, to]) => `${graph.nodes[from].name}→${graph.nodes[to].name}`).sort(), ['center→out', 'in→center'])
 })
 
 test('локальный граф: на глубине 2 ближние идут перед дальними, скрытые хабы не соединяют', () => {
@@ -94,4 +93,30 @@ test('общий граф: папка и скрытые хабы огранич�
   const graph = globalGraph(index, 10, { folder: 'Work', hideHubs: true })
   assert.deepEqual(graph.nodes.map(({ name, degree }) => [name, degree]), [['b', 1], ['c', 1]])
   assert.deepEqual(graph.edges, [[0, 1]])
+})
+
+test('локальный граф сохраняет направления обеих ссылок и читает первый элемент свойств', () => {
+  const index = buildIndex([
+    note('A.md', '---\ntype: ["  проект ", другой]\nstatus:\n  - " активно "\n  - архив\n---\n[[B]]'),
+    note('B.md', '---\nstatus: "   "\n---\n[[A]]'),
+  ])
+  const graph = localGraph(index, 0, 10)
+  assert.deepEqual(graph.edges, [[0, 1], [1, 0]])
+  assert.deepEqual(graph.nodes.map(({ type, status }) => [type, status]), [['проект', 'активно'], [null, null]])
+})
+
+test('несозданные узлы объединяются по цели и имеют направленные связи и отдельный лимит', () => {
+  const filler = Array.from({ length: 62 }, (_, i) => `[[Недостаёт ${i}]]`).join(' ')
+  const index = buildIndex([
+    note('Work/A.md', `[[B]] [[Папка/Важное]] [[папка/важное.md]] ![[png.png]] [[manual.pdf]] ${filler}`),
+    note('Work/B.md', '[[A]] [[Папка/Важное]] [[Другие/Важное]]'),
+    note('Work/C.md', '[[Несозданная]]'),
+  ])
+  const graph = localGraph(index, 0, 2, { unresolved: true })
+  assert.equal(graph.nodes.filter(({ missing }) => missing).length, 60)
+  assert.deepEqual(graph.nodes[2], { name: 'Важное', path: '', group: '', type: null, status: null, missing: true, degree: 2 })
+  assert.deepEqual(graph.edges.filter(([, to]) => to === 2), [[0, 2], [1, 2]])
+  assert.ok(!graph.nodes.some(({ name }) => ['png.png', 'manual.pdf', 'Несозданная'].includes(name)))
+  assert.equal(localGraph(index, 0, 2).nodes.length, 2)
+  assert.ok(globalGraph(index, 10, { unresolved: true }).nodes.some(({ name }) => name === 'C'))
 })

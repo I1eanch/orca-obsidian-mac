@@ -21,13 +21,13 @@ Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sideba
 - **Reading**: headings, lists, tables, code blocks with highlighting, quotes and Obsidian callouts, images (`![[photo.png|300]]`, `![alt](path)`), `![[Note]]` / `![[Note#Section]]` embeds, `**bold**`, `*italic*`, `` `code` ``, `[text](url)` links, `[[wikilinks]]` (`[[note#section]]` scrolls to the section) and `#tags`. Front matter shows as property chips (tags, status, dates); notes with 3+ headings get a table of contents.
 - **Checkboxes**: clicking `- [ ]` writes `- [x]` to the file; if the line changed on disk meanwhile, nothing is written and the note reloads.
 - **Links**: every note lists its links, backlinks and links to notes not created yet. Back (⌘[) returns. *Unlinked mentions* lists other notes that name this note in plain text; *Link* turns one mention into `[[full/path|text]]`.
-- **Graph**: *This note* with depth 1 or 2; *Whole vault* the 150 most connected notes, filtered by top-level folder; service hubs (names starting with `_`) hidden by default. Wheel zooms, drag pans, ⟲ resets. A legend colours nodes by top-level folder; clicking a folder highlights its notes, and an active search highlights its results. *Full screen* opens the graph in an Orca editor tab (with its own toolbar and a *Highlight* name filter); clicking a node there opens the note in Orca.
-- **Search**: names first, then text, with a snippet around the match; filters by folder, tag and status. ⌘F jumps here.
+- **Graph**: *This note* with depth 1 or 2; *Whole vault* the 150 most connected notes, filtered by top-level folder; service hubs (names starting with `_`) hidden by default. Wheel zooms, drag pans, ⟲ resets. *Colour* by top-level folder, front matter `type` or `status`, with a legend; clicking a legend item highlights its notes, and an active search highlights its results. *Arrows* show link direction; *Not created* adds dashed nodes for linked notes that do not exist yet. *Full screen* opens the graph in an Orca editor tab (with its own toolbar and a *Highlight* name filter); clicking a node there opens the note in Orca.
+- **Search**: every word of the query must appear in the name or text, in any order; a word also matches longer forms (`аудит` finds `аудита`). Notes whose name matches come first, the rest are ranked by BM25 with a bonus for the exact phrase. A snippet shows the match; filters by folder, tag and status. ⌘F jumps here.
 - **Quick open** (⌘O / ⌘P): fuzzy search over note names.
 - **Capture**: a title and text go to `Входящие/YYYY-MM-DD_slug.md` with `status: необработано` and a line in `_Индекс_входящих.md`, like `capture_to_inbox.py`.
 - **Inbox**: the header badge and Orca's status bar show how many `Входящие` notes are `необработано`. The inbox button lists them; *Process with agent* starts the chosen agent (Claude, Codex, OMP…) in the vault's workspace with a prompt to follow `_Гайд_ведения_базы_для_агента.md`, at most 10 notes per pass.
 - **Today**: opens `Ежедневник/YYYY-MM-DD.md`, creating a skeleton if it does not exist. The calendar button shows a month with dots on days that have a daily note.
-- **Problems**: broken image paths, `![[image]]` embeds Orca cannot show, `[[links]]` to missing notes, `[[links]]` Orca's editor cannot open (a shortened path or a name several notes share; write the full path from the vault root), notes without links.
+- **Problems**: broken image paths, `![[image]]` embeds Orca cannot show, `[[links]]` to missing notes, `[[links]]` Orca's editor cannot open (a shortened path or a name several notes share; write the full path from the vault root), notes without links, empty sections, and (with the settings below) missing front matter fields and notes an index does not list.
 - **Open in Orca** (a tab in Orca's editor) and **Show in Finder** for the open note.
 - **Languages**: English, Korean, Japanese, German, Spanish, French and Russian. The language follows Orca's browser language; press **F2** to change it.
 - **Help**: the `?` button or **⌃H**.
@@ -42,7 +42,13 @@ Add an optional `.orca-obsidian.json` in the vault root to customize the Problem
   "health": {
     "orphanIgnore": ["Plans/**", "*.md"],
     "linkIgnoreFrontmatter": ["related", "source"],
-    "linkIgnoreFiles": ["Память/Health_Report_*.md"]
+    "linkIgnoreFiles": ["Память/Health_Report_*.md"],
+    "requiredFrontmatter": [
+      { "files": ["База знаний/**"], "ignore": ["База знаний/**/_*.md"], "fields": ["title", "tags", ["date", "updated"]] }
+    ],
+    "indexes": [
+      { "index": "База знаний/_Поисковый_индекс.md", "files": ["База знаний/**"], "ignore": ["База знаний/**/_*.md"] }
+    ]
   }
 }
 ```
@@ -50,6 +56,8 @@ Add an optional `.orca-obsidian.json` in the vault root to customize the Problem
 - `orphanIgnore` excludes matching notes from the orphan check.
 - `linkIgnoreFrontmatter` skips wikilinks in the named frontmatter properties, including lists.
 - `linkIgnoreFiles` suppresses broken-link and broken-image reports in matching notes without removing valid connections.
+- `requiredFrontmatter` lists fields matching notes must have (non-empty); a nested list means any one of them.
+- `indexes` lists notes an index note must link to.
 
 Patterns use vault-relative paths with `/`: `*` matches within one segment, `?` matches one character, and a `**` segment matches zero or more segments. A pattern without `/`, such as `*.md`, matches only root files. The plugin rereads the file on each health check and reports invalid JSON.
 

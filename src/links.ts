@@ -1,6 +1,7 @@
 // Индекс ссылок хранилища: кто на кого ссылается через [[wikilinks]]. Без ввода-вывода,
 // поэтому проверяется node --test. Воркер читает файлы и передаёт сюда только тексты.
 import { wikiLinks } from './markdown-source.ts'
+import { noteProperties } from './note-properties.ts'
 
 /** Заметка хранилища: абсолютный путь, путь внутри хранилища через '/', текст. */
 export type NoteFile = { path: string; rel: string; text: string }
@@ -19,7 +20,7 @@ export type LinkIndex = {
   byName: Map<string, number>
 }
 
-export type GraphNode = { name: string; path: string; group: string; degree: number }
+export type GraphNode = { name: string; path: string; group: string; degree: number; type: string | null; status: string | null; missing?: true }
 export type GraphData = { nodes: GraphNode[]; edges: [number, number][]; focus: number | null; total: number }
 
 // Вложения не считаем ни заметками, ни «пропавшими» ссылками.
@@ -101,22 +102,48 @@ export function resolveTarget(index: Pick<LinkIndex, 'byPath' | 'byName'>, targe
   return index.byPath.get(k) ?? index.byName.get(baseName(k))
 }
 
-function graphOf(index: LinkIndex, picked: number[], focus: number | null, degree: number[]): GraphData {
+const UNRESOLVED_LIMIT = 60
+const countableMissing = (target: string): boolean => !target.includes('{{') && !target.includes('<%')
+
+function graphOf(index: LinkIndex, picked: number[], focus: number | null, degree: number[], unresolved?: boolean): GraphData {
   const local = new Map(picked.map((g, l) => [g, l]))
   const edges: [number, number][] = []
-  picked.forEach((g, l) => {
-    for (const n of index.adj[g]) {
-      const m = local.get(n)
-      if (m !== undefined && m > l) edges.push([l, m])
-    }
-  })
-  const nodes = picked.map((g) => {
-    const rel = index.files[g].rel
+  const nodes: GraphNode[] = picked.map((g) => {
+    const file = index.files[g]
+    const { rel } = file
+    const properties = noteProperties(file)
     return {
       name: noteName(rel),
       path: index.files[g].path,
       group: topFolder(rel),
-      degree: degree[g]
+      degree: degree[g],
+      type: properties.get('type')?.[0] || null,
+      status: properties.get('status')?.[0] || null,
+    }
+  })
+  const missing = unresolved ? new Map<string, number>() : undefined
+  picked.forEach((g, from) => {
+    for (const target of index.out[g]) {
+      const to = local.get(target)
+      if (to !== undefined) edges.push([from, to])
+    }
+    if (!missing) return
+    const seen = new Set<number>()
+    for (const target of index.missing[g]) {
+      if (!countableMissing(target)) continue
+      const normalized = key(target).replace(/^(?:\.\/)+/, '')
+      let to = missing.get(normalized)
+      if (to === undefined) {
+        if (missing.size >= UNRESOLVED_LIMIT) continue
+        to = nodes.length
+        missing.set(normalized, to)
+        nodes.push({ name: noteName(target), path: '', group: '', degree: 0, type: null, status: null, missing: true })
+      }
+      if (seen.has(to)) continue
+      seen.add(to)
+      nodes[from].degree++
+      nodes[to].degree++
+      edges.push([from, to])
     }
   })
   return { nodes, edges, focus: focus === null ? null : (local.get(focus) ?? null), total: index.files.length }
@@ -135,9 +162,10 @@ const byDegree = (degree: number[]) => (a: number, b: number) => degree[b] - deg
 const isHub = (file: NoteFile): boolean => noteName(file.rel).startsWith('_')
 
 /** Общий граф: самые связанные заметки (без одиночек), не больше limit. */
-export function globalGraph(index: LinkIndex, limit: number, { folder, hideHubs }: {
+export function globalGraph(index: LinkIndex, limit: number, { folder, hideHubs, unresolved }: {
   folder?: string | null
   hideHubs?: boolean
+  unresolved?: boolean
 } = {}): GraphData {
   const allowed = index.files.map((file) =>
     (folder == null || topFolder(file.rel) === folder) && (!hideHubs || !isHub(file))
@@ -145,16 +173,17 @@ export function globalGraph(index: LinkIndex, limit: number, { folder, hideHubs 
   const degree = graphDegrees(index, allowed)
   const picked = index.files
     .map((_, i) => i)
-    .filter((i) => degree[i] > 0)
+    .filter((i) => degree[i] > 0 || unresolved && allowed[i] && index.missing[i].some(countableMissing))
     .sort(byDegree(degree))
     .slice(0, limit)
-  return graphOf(index, picked, null, degree)
+  return graphOf(index, picked, null, degree, unresolved)
 }
 
 /** Сначала ближайшие соседи, затем их соседи; внутри слоя — по числу связей. */
-export function localGraph(index: LinkIndex, focus: number, limit: number, { depth = 1, hideHubs }: {
+export function localGraph(index: LinkIndex, focus: number, limit: number, { depth = 1, hideHubs, unresolved }: {
   depth?: 1 | 2
   hideHubs?: boolean
+  unresolved?: boolean
 } = {}): GraphData {
   const allowed = index.files.map((file, i) => i === focus || !hideHubs || !isHub(file))
   const degree = graphDegrees(index, allowed)
@@ -176,5 +205,5 @@ export function localGraph(index: LinkIndex, focus: number, limit: number, { dep
     layer = next.slice(0, limit - picked.length)
     picked.push(...layer)
   }
-  return graphOf(index, picked, focus, degree)
+  return graphOf(index, picked, focus, degree, unresolved)
 }

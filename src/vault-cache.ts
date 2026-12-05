@@ -6,6 +6,7 @@ import type { Events, NoteHit, Output } from './protocol.ts'
 import { ignoredName, isInside } from './tree.ts'
 import { entryStat, hidden, NOTE_EXT, pathKey, relativePath } from './vault-files.ts'
 import { collectInbox } from './vault-collections.ts'
+import { VaultSearch } from './search.ts'
 
 const DEBOUNCE_MS = 300
 const MAX_DEBOUNCE_MS = 2_000
@@ -34,6 +35,7 @@ export class VaultCache {
   #rescan = false
   #folderChanged = false
   #index?: LinkIndex
+  #search?: VaultSearch
   #inbox?: NoteHit[]
   #images?: Map<string, string>
   #timer?: NodeJS.Timeout
@@ -76,6 +78,11 @@ export class VaultCache {
     this.#inbox = collectInbox(this.#files.values())
     if (this.#inbox.length !== previous) this.#postInbox(this.#inbox.length)
     return this.#index
+  }
+
+  get search(): VaultSearch {
+    const { files } = this.index
+    return this.#search ??= new VaultSearch(files)
   }
 
   get inbox(): Output<'vault.inbox'> {
@@ -197,15 +204,22 @@ export class VaultCache {
       ? { path, rel: relativePath(this.root, path), text: readFileSync(path, 'utf8') }
       : undefined
     this.#files.set(key, { path, stat, note })
-    if (note) this.#index = undefined
-    else this.#images = undefined
+    if (note) {
+      this.#index = undefined
+      if (this.#search) {
+        if (previous?.note) this.#search.remove(previous.note)
+        this.#search.add(note)
+      }
+    } else this.#images = undefined
     if (this.#scanned) this.#changed.add(path)
   }
 
   #remove(key: string, file: File) {
     this.#files.delete(key)
-    if (file.note) this.#index = undefined
-    else this.#images = undefined
+    if (file.note) {
+      this.#index = undefined
+      this.#search?.remove(file.note)
+    } else this.#images = undefined
     if (this.#scanned) this.#changed.add(file.path)
   }
 

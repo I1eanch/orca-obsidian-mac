@@ -2,7 +2,7 @@
 // Файлы читает воркер (src/worker.ts); здесь только интерфейс. Список хранилищ — в storage:own.
 import { addVault, emptyState, removeVault, selectVault, type Vault, type VaultState } from './vaults.ts'
 import type { Entry } from './tree.ts'
-import { createGraphView, graphHint as describeGraph } from './graph-view.ts'
+import { createGraphView, graphColor, graphHint as describeGraph } from './graph-view.ts'
 import { headingAnchor, IMAGE_EXT, parseBlocks, parseFrontmatter, parseInline, type Block, type Inline, type ListItem, type Properties } from './markdown.ts'
 import { applyLocale, cycleLang, setLang, t, type Key } from './i18n.ts'
 import { highlight } from './highlight.ts'
@@ -33,7 +33,10 @@ const byId = <T extends HTMLElement>(id: string): T => document.getElementById(i
 
 const STATE_KEY = 'vaultState'
 const LANG_KEY = 'lang'
+const GRAPH_PREFS_KEY = 'graphPreferences'
 const NS = 'http://www.w3.org/2000/svg'
+const SEARCH_WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+type MatchPattern = RegExp | readonly string[]
 
 const shell = byId<HTMLElement>('shell')
 const status = byId<HTMLParagraphElement>('status')
@@ -56,6 +59,9 @@ const graphHint = byId<HTMLParagraphElement>('graph-hint')
 const graphDepth = byId<HTMLSelectElement>('graph-depth')
 const graphFolder = byId<HTMLSelectElement>('graph-folder')
 const graphHubs = byId<HTMLInputElement>('graph-hubs')
+const graphColorSelect = byId<HTMLSelectElement>('graph-color')
+const graphArrows = byId<HTMLInputElement>('graph-arrows')
+const graphUnresolved = byId<HTMLInputElement>('graph-unresolved')
 const graphReset = byId<HTMLButtonElement>('graph-reset')
 const graphFull = byId<HTMLButtonElement>('graph-full')
 const graph = createGraphView({
@@ -350,7 +356,7 @@ async function folderItem(root: string, entry: Entry): Promise<HTMLLIElement> {
 }
 
 // Строка заметки: в дереве, поиске, проблемах и списках ссылок.
-function noteRow(root: string, entry: Entry, meta = '', support?: { text: string | null; query?: string }): HTMLLIElement {
+function noteRow(root: string, entry: Entry, meta = '', support?: { text: string | null; pattern?: MatchPattern; heading?: string }): HTMLLIElement {
   const li = document.createElement('li')
   li.dataset.path = entry.path
   li.dataset.kind = 'note'
@@ -364,14 +370,14 @@ function noteRow(root: string, entry: Entry, meta = '', support?: { text: string
   spacer.className = 'chev-spacer'
   const label = document.createElement('span')
   label.className = 'label'
-  markMatches(label, stripMd(entry.name), support?.query ?? '')
+  markMatches(label, stripMd(entry.name), support?.pattern)
   row.append(spacer, svgIcon(FILE_TEXT, 'ico'))
   if (support?.text != null) {
     const content = document.createElement('span')
     const snippet = document.createElement('span')
     content.className = 'label result-content'
     snippet.className = 'result-snippet'
-    markMatches(snippet, support.text, support.query ?? '')
+    markMatches(snippet, support.text, support.pattern)
     content.append(label, snippet)
     row.append(content)
   } else row.append(label)
@@ -381,7 +387,7 @@ function noteRow(root: string, entry: Entry, meta = '', support?: { text: string
     hint.textContent = meta
     row.append(hint)
   }
-  row.addEventListener('click', () => void openNote(root, entry))
+  row.addEventListener('click', () => void openNote(root, entry, { heading: support?.heading }))
   li.append(row)
   return li
 }
@@ -682,20 +688,52 @@ function searchByTag(tag: string): void {
   queueSearch()
 }
 
-function markMatches(element: HTMLElement, text: string, query: string): void {
-  if (!query) {
+function escapePattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function searchKey(text: string): string {
+  return text.normalize('NFC').toLowerCase().replaceAll('ё', 'е')
+}
+
+function* matchRanges(text: string, pattern: MatchPattern): Generator<[number, number]> {
+  if (pattern instanceof RegExp) {
+    for (const match of text.matchAll(pattern)) yield [match.index, match.index + match[0].length]
+    return
+  }
+  for (const match of text.matchAll(SEARCH_WORD)) {
+    const word = match[0]
+    const folded = searchKey(word)
+    const prefix = pattern.find((term) => folded.startsWith(term))
+    if (!prefix) continue
+    let length = prefix.length
+    // Нижний регистр иногда удлиняет букву (İ → i̇), а отметка должна попасть в исходный текст.
+    if (folded.length !== word.length) {
+      let remaining = length
+      length = 0
+      for (const char of word) {
+        remaining -= char.toLowerCase().length
+        length += char.length
+        if (remaining <= 0) break
+      }
+    }
+    yield [match.index, match.index + length]
+  }
+}
+
+function markMatches(element: HTMLElement, text: string, pattern?: MatchPattern): void {
+  if (!pattern) {
     element.textContent = text
     return
   }
-  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  text = text.normalize('NFC')
   let end = 0
-  for (const match of text.matchAll(new RegExp(literal, 'giu'))) {
-    const start = match.index
+  for (const [start, stop] of matchRanges(text, pattern)) {
     if (start > end) element.append(text.slice(end, start))
     const mark = document.createElement('mark')
-    mark.textContent = match[0]
+    mark.textContent = text.slice(start, stop)
     element.append(mark)
-    end = start + match[0].length
+    end = stop
   }
   if (end < text.length) element.append(text.slice(end))
 }
@@ -717,9 +755,10 @@ async function runSearch(): Promise<void> {
     if (token !== searchToken || currentVault()?.path !== root) return
     highlightSearch(results.map(({ path }) => path))
     const scrollTop = searchResults.scrollTop
+    const terms = [...new Set(searchKey(query).match(SEARCH_WORD))].sort((a, b) => b.length - a.length)
     searchCount.textContent = t('search_count', { count: String(results.length) })
     searchResults.replaceChildren(...(results.length
-      ? results.map((r) => noteRow(root, noteEntry(r.path), r.folder, { text: r.snippet, query }))
+      ? results.map((r) => noteRow(root, noteEntry(r.path), r.folder, { text: r.snippet, pattern: terms.length ? terms : undefined }))
       : [infoRow(t('no_results'))]))
     searchResults.scrollTop = scrollTop
     markCurrent()
@@ -737,9 +776,18 @@ const HEALTH_LABELS = {
   'broken-image': 'health_broken_image',
   'broken-link': 'health_broken_link',
   'orca-link': 'health_orca_link',
+  'empty-section': 'health_empty_section',
+  'missing-property': 'health_missing_property',
+  'not-indexed': 'health_not_indexed',
   'wiki-image': 'health_wiki_image',
   orphan: 'health_orphan',
 } satisfies Record<HealthKind, Key>
+const HEALTH_HINTS: Partial<Record<HealthKind, Key>> = {
+  'orca-link': 'health_orca_link_hint',
+  'empty-section': 'health_empty_section_hint',
+  'missing-property': 'health_missing_property_hint',
+  'not-indexed': 'health_not_indexed_hint',
+}
 
 byId('health-refresh').addEventListener('click', () => void renderHealth())
 
@@ -768,12 +816,14 @@ async function renderHealth(): Promise<void> {
       details.open = healthResults.querySelector<HTMLDetailsElement>(`[data-kind="${kind}"]`)?.open ?? true
       const summary = document.createElement('summary')
       summary.textContent = `${t(HEALTH_LABELS[kind])} (${rows.length})`
-      if (kind === 'orca-link') summary.title = t('health_orca_link_hint')
+      const hint = HEALTH_HINTS[kind]
+      if (hint) summary.title = t(hint)
       const list = document.createElement('ul')
       list.className = 'tree'
       for (const issue of rows) {
         const line = issue.line ? t('health_line', { line: String(issue.line) }) : ''
-        list.append(noteRow(root, noteEntry(issue.note), line, issue.target ? { text: issue.target } : undefined))
+        const heading = kind === 'empty-section' ? issue.target : undefined
+        list.append(noteRow(root, noteEntry(issue.note), line, issue.target ? { text: issue.target, heading } : undefined))
       }
       details.append(summary, list)
       sections.push(details)
@@ -799,12 +849,26 @@ for (const control of [graphDepth, graphFolder, graphHubs]) {
   control.addEventListener('change', () => void renderGraph())
 }
 
+function graphPreferences() {
+  return { colorBy: graphColor(graphColorSelect.value), arrows: graphArrows.checked, unresolved: graphUnresolved.checked }
+}
+
+for (const control of [graphColorSelect, graphArrows, graphUnresolved]) {
+  control.addEventListener('change', () => {
+    const preferences = graphPreferences()
+    graph.style(preferences.colorBy, preferences.arrows)
+    void orca.storage.set(GRAPH_PREFS_KEY, preferences).catch(() => say(t('graph_preferences_failed')))
+    if (control === graphUnresolved) void renderGraph()
+  })
+}
+
 function graphState(root: string): GraphTabState {
   return {
     root, scope: graphScope, focus: viewing?.entry.path ?? null,
     depth: graphDepth.value === '2' ? 2 : 1,
     folder: graphScope === 'global' ? filterValue(graphFolder) : null,
     hideHubs: graphHubs.checked,
+    ...graphPreferences(),
     // Orca проверяет вход plugin.request как JSON (z.json): поле со значением undefined отклоняется.
     ...(searchHighlight === null ? {} : { highlight: Array.from(searchHighlight) }),
   }
@@ -850,7 +914,7 @@ async function renderGraph(): Promise<void> {
     }
     const depth = graphDepth.value === '2' ? 2 : 1
     const folder = focus ? null : filterValue(graphFolder)
-    const input = { root, focus, depth, folder, hideHubs: graphHubs.checked } as const
+    const input = { root, focus, depth, folder, hideHubs: graphHubs.checked, unresolved: graphUnresolved.checked } as const
     const data = await request('vault.graph', input)
     if (token !== graphToken || tab !== 'graph' || currentVault()?.path !== root) return
     graph.draw(data, JSON.stringify(input))
@@ -891,8 +955,7 @@ async function openNote(root: string, entry: Entry, options: { push?: boolean; h
     markCurrent()
     void renderLinks()
     if (tab === 'graph' && graphScope === 'local') void renderGraph()
-    if (options.heading) scrollToHeading(options.heading)
-    else {
+    if (!options.heading || !scrollToHeading(options.heading)) {
       const top = viewer.getBoundingClientRect().top
       if (top < 0 || top > window.innerHeight - 120) viewer.scrollIntoView({ block: 'start' })
     }
@@ -1045,7 +1108,7 @@ async function renderMentions(): Promise<void> {
 
 function mentionRow(opened: Opened, mention: Mention): HTMLLIElement {
   const row = noteRow(opened.root, { name: mention.name, path: mention.note, dir: false }, mention.folder, {
-    text: mention.snippet, query: mention.text,
+    text: mention.snippet, pattern: new RegExp(escapePattern(mention.text.normalize('NFC')), 'giu'),
   })
   row.classList.add('mention-row')
   const link = document.createElement('button')
@@ -1117,11 +1180,12 @@ function renderProperties(props: Properties, open: boolean): void {
   }
 }
 
-function scrollToHeading(section: string): void {
+function scrollToHeading(section: string): boolean {
   const anchor = headingAnchor(section)
   const target = Array.from(viewerBody.querySelectorAll<HTMLElement>(':scope > [data-anchor]'))
     .find((node) => node.dataset.anchor === anchor)
   target?.scrollIntoView({ block: 'start' })
+  return target !== undefined
 }
 
 function renderToc(blocks: Block[], open: boolean): void {
@@ -2000,6 +2064,13 @@ void (async () => {
   if (typeof lang === 'string') setLang(lang)
   const agent = await orca.storage.get(INBOX_AGENT_KEY).catch(() => undefined)
   if (typeof agent === 'string' && isAgentKind(agent)) inboxAgent.value = agent
+  const preferences = await orca.storage.get(GRAPH_PREFS_KEY).catch(() => undefined)
+  if (preferences && typeof preferences === 'object') {
+    graphColorSelect.value = graphColor('colorBy' in preferences ? preferences.colorBy : null)
+    graphArrows.checked = 'arrows' in preferences && preferences.arrows === true
+    graphUnresolved.checked = 'unresolved' in preferences && preferences.unresolved === true
+    graph.style(graphColor(graphColorSelect.value), graphArrows.checked)
+  }
   const saved = (await orca.storage.get(STATE_KEY)) as VaultState | null
   if (saved) state = saved
   applyLocale()

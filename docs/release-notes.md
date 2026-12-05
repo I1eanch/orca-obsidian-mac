@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.11.0
+
+- Graph: colour by folder, front matter `type` or `status`; link direction arrows; dashed nodes for notes that are linked but not created. The graph tab has the same switches.
+- Search: all words in any order, word-start matching, BM25 ranking; notes whose name matches stay on top. Snippets highlight every word.
+- Problems: empty sections; missing front matter fields and notes missing from an index, configured in `.orca-obsidian.json`.
+
 ## 0.10.0
 
 - Graph in an Orca editor tab: *Full screen* writes `.orca-obsidian.orcagraph` (git-ignored) to the vault root and opens it with the plugin's graph editor. Clicking a node opens the note in Orca.

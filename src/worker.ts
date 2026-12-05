@@ -9,7 +9,7 @@ import { VaultCache } from './vault-cache.ts'
 import { embedNote, vaultHealth } from './vault-content.ts'
 import { entryStat, existing, NOTE_EXT, pathKey, relativeTarget, vaultError, vaultPath, visiblePath } from './vault-files.ts'
 import { captureNote, createEntry, dailyNote, graphTabState, moveFile, toggleTask, writeGraphTab } from './vault-write.ts'
-import { noteFacets, searchNotes, switchNotes } from './search.ts'
+import { noteFacets, switchNotes } from './search.ts'
 import { dailyMonth, fromTemplate, listTemplates } from './vault-collections.ts'
 import { findMentions, linkMention } from './mentions.ts'
 import type { AgentKind, Events, Input, Output, RequestName } from './protocol.ts'
@@ -200,7 +200,7 @@ export default function activate(orca: {
     return { terminalId }
   })
 
-  rooted('vault.search', (input, cache) => ({ results: searchNotes(cache.index.files, input) }))
+  rooted('vault.search', (input, cache) => ({ results: cache.search.search(input) }))
   rooted('vault.switcher', (input, cache) => ({ results: switchNotes(cache.index.files, input.query) }))
   rooted('vault.facets', (_, cache) => noteFacets(cache.index.files, cache.folders))
   rooted('vault.health', (_, cache) => vaultHealth(cache.root, cache.index))
