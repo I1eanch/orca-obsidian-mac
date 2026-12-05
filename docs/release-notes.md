@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.14.0
+
+- Excalidraw drawings: `*.excalidraw.md` notes and `![[….excalidraw]]` embeds are drawn in the hand-drawn style (Rough.js, Virgil font); an Orca editor tab for `.excalidraw.md` / `.excalidraw` shows them full screen, view only.
+
 ## 0.13.0
 
 - Sync with GitHub: status, *Sync now* without an agent, *Resolve with agent* on conflicts, and *Auto sync* as an Orca automation with a time, weekdays and agent. Needs `automation:read` and `automation:write` and Orca 1.4.259.

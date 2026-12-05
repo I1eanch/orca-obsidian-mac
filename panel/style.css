@@ -1544,3 +1544,85 @@ mark {
   border-radius: 50%;
   background: currentColor;
 }
+
+@font-face {
+  font-family: Virgil;
+  src: url('fonts/Virgil.woff2') format('woff2');
+  font-display: swap;
+}
+
+.excalidraw-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.excalidraw-svg[data-theme='dark'] :is(.excalidraw-ink, .excalidraw-surface) {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+@media (prefers-color-scheme: dark) {
+  .excalidraw-svg:not([data-theme]) :is(.excalidraw-ink, .excalidraw-surface) {
+    filter: invert(93%) hue-rotate(180deg);
+  }
+}
+
+.drawing-preview {
+  display: block;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--fill);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.drawing-expand {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: Canvas;
+  color: CanvasText;
+  font-size: 11px;
+}
+
+.drawing-expand-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.excalidraw-editor {
+  height: 100dvh;
+}
+
+.excalidraw-toolbar {
+  flex: none;
+}
+
+.excalidraw-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.excalidraw-stage.dragging {
+  cursor: grabbing;
+}
+
+.excalidraw-stage > .excalidraw-svg {
+  height: 100%;
+}

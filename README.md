@@ -19,6 +19,7 @@ Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sideba
 - **Notes**: a Finder-style tree; the selected folder is where *New note* and *New folder* create. Right-click works too. *New note* offers an empty note or a template: notes whose name starts with `_Шаблон` or `Шаблон`, and notes in `Шаблоны`/`Templates` folders. `{{title}}`, `{{date}}`, `{{time}}` and `{{date:YYYY-MM-DD HH:mm}}` are filled in.
 - **Move / rename** (note toolbar or right-click): moves a note or image to another folder and rewrites relative `![](…)`/`[](…)` paths in it and in every note that points to it, plus `[[path/links]]`.
 - **Reading**: headings, lists, tables, code blocks with highlighting, quotes and Obsidian callouts, images (`![[photo.png|300]]`, `![alt](path)`), `![[Note]]` / `![[Note#Section]]` embeds, `**bold**`, `*italic*`, `` `code` ``, `[text](url)` links, `[[wikilinks]]` (`[[note#section]]` scrolls to the section) and `#tags`. Front matter shows as property chips (tags, status, dates); notes with 3+ headings get a table of contents.
+- **Excalidraw drawings** (`*.excalidraw.md` from the Obsidian Excalidraw plugin, compressed or plain JSON, and `*.excalidraw`): the note shows the drawing in Excalidraw's hand-drawn style instead of its raw data (the data stays in a folded *Drawing text* section); `![[Drawing.excalidraw]]` and `![[Drawing.excalidraw|300]]` embeds draw inline; *Full screen* opens it in an Orca tab with smooth zoom, pan, fit and a light/dark switch. View only: edit drawings in Obsidian.
 - **Checkboxes**: clicking `- [ ]` writes `- [x]` to the file; if the line changed on disk meanwhile, nothing is written and the note reloads.
 - **Links**: every note lists its links, backlinks and links to notes not created yet. Back (⌘[) returns. *Unlinked mentions* lists other notes that name this note in plain text; *Link* turns one mention into `[[full/path|text]]`.
 - **Graph**: *This note* with depth 1 or 2; *Whole vault* the 150 most connected notes, filtered by top-level folder; service hubs (names starting with `_`) hidden by default. Wheel zooms, drag pans, ⟲ resets. *Colour* by top-level folder, front matter `type` or `status`, with a legend; clicking a legend item highlights its notes, and an active search highlights its results. *Arrows* show link direction; *Not created* adds dashed nodes for linked notes that do not exist yet. *Full screen* opens the graph in an Orca editor tab (with its own toolbar and a *Highlight* name filter); clicking a node there opens the note in Orca.
@@ -97,10 +98,16 @@ It does not send data over the network.
 - Syntax highlighting is approximate: it uses keyword lists, not full language grammars.
 - Text editing happens in Orca (*Open in Orca*) or your own editor; the panel edits only checkboxes and linked mentions.
 - In Orca's editor a `[[link]]` opens with ⌘-click (a plain click in preview). Orca resolves `[[a/b]]` only from the vault root and a bare `[[name]]` only when one note has that name; the Problems tab lists links that break these rules.
+- Excalidraw drawings are view-only; rectangles, ellipses, diamonds, lines, arrows, free drawing, text and embedded images are drawn, frames and embedded links are not.
 
 ## Development
 
 See [docs/development.md](docs/development.md). Tests: `npm i` once, then `npm test` (unit tests plus a happy-dom test of the panel).
+
+## Third-party files
+
+- `src/vendor/rough.esm.js` — [Rough.js](https://github.com/rough-stuff/rough) 4.6.6, MIT (`src/vendor/rough-LICENSE`).
+- `panel/fonts/Virgil.woff2` — [Virgil](https://github.com/excalidraw/virgil), SIL Open Font License 1.1 (`panel/fonts/Virgil-LICENSE.md`).
 
 ## License
 

@@ -172,6 +172,16 @@ const ko = {
   sync_cancelled: 'Orca에서 변경을 거부했습니다.',
   sync_next: '다음 실행',
   sync_last: '마지막 실행',
+  drawing_label: 'Excalidraw 그림',
+  drawing_source: '그림 원문',
+  drawing_expand: '전체 화면으로 열기',
+  drawing_empty: '빈 그림입니다.',
+  drawing_invalid: 'Excalidraw 그림을 읽을 수 없습니다.',
+  drawing_fit: '화면에 맞추기',
+  drawing_theme: '테마',
+  drawing_system: '시스템',
+  drawing_light: '밝게',
+  drawing_dark: '어둡게',
 }
 
 const en: typeof ko = {
@@ -345,6 +355,16 @@ const en: typeof ko = {
   sync_cancelled: 'The change was declined in Orca.',
   sync_next: 'Next run',
   sync_last: 'Last run',
+  drawing_label: 'Excalidraw drawing',
+  drawing_source: 'Drawing source',
+  drawing_expand: 'Open full size',
+  drawing_empty: 'The drawing is empty.',
+  drawing_invalid: 'Cannot read the Excalidraw drawing.',
+  drawing_fit: 'Fit drawing',
+  drawing_theme: 'Theme',
+  drawing_system: 'System',
+  drawing_light: 'Light',
+  drawing_dark: 'Dark',
 }
 
 const ja: typeof ko = {
@@ -518,6 +538,16 @@ const ja: typeof ko = {
   sync_cancelled: 'Orca で変更が拒否されました。',
   sync_next: '次回の実行',
   sync_last: '前回の実行',
+  drawing_label: 'Excalidraw の図',
+  drawing_source: '図の原文',
+  drawing_expand: '全画面で開く',
+  drawing_empty: '図が空です。',
+  drawing_invalid: 'Excalidraw の図を読み込めません。',
+  drawing_fit: '画面に合わせる',
+  drawing_theme: 'テーマ',
+  drawing_system: 'システム',
+  drawing_light: 'ライト',
+  drawing_dark: 'ダーク',
 }
 
 const de: typeof ko = {
@@ -691,6 +721,16 @@ const de: typeof ko = {
   sync_cancelled: 'Die Änderung wurde in Orca abgelehnt.',
   sync_next: 'Nächster Lauf',
   sync_last: 'Letzter Lauf',
+  drawing_label: 'Excalidraw-Zeichnung',
+  drawing_source: 'Quelltext der Zeichnung',
+  drawing_expand: 'In voller Größe öffnen',
+  drawing_empty: 'Die Zeichnung ist leer.',
+  drawing_invalid: 'Die Excalidraw-Zeichnung konnte nicht gelesen werden.',
+  drawing_fit: 'Zeichnung einpassen',
+  drawing_theme: 'Design',
+  drawing_system: 'System',
+  drawing_light: 'Hell',
+  drawing_dark: 'Dunkel',
 }
 
 const es: typeof ko = {
@@ -864,6 +904,16 @@ const es: typeof ko = {
   sync_cancelled: 'El cambio se rechazó en Orca.',
   sync_next: 'Próxima ejecución',
   sync_last: 'Última ejecución',
+  drawing_label: 'Dibujo de Excalidraw',
+  drawing_source: 'Código del dibujo',
+  drawing_expand: 'Abrir a tamaño completo',
+  drawing_empty: 'El dibujo está vacío.',
+  drawing_invalid: 'No se pudo leer el dibujo de Excalidraw.',
+  drawing_fit: 'Ajustar dibujo',
+  drawing_theme: 'Tema',
+  drawing_system: 'Sistema',
+  drawing_light: 'Claro',
+  drawing_dark: 'Oscuro',
 }
 
 const fr: typeof ko = {
@@ -1037,6 +1087,16 @@ const fr: typeof ko = {
   sync_cancelled: 'La modification a été refusée dans Orca.',
   sync_next: 'Prochaine exécution',
   sync_last: 'Dernière exécution',
+  drawing_label: 'Dessin Excalidraw',
+  drawing_source: 'Source du dessin',
+  drawing_expand: 'Ouvrir en grand',
+  drawing_empty: 'Le dessin est vide.',
+  drawing_invalid: 'Impossible de lire le dessin Excalidraw.',
+  drawing_fit: 'Ajuster le dessin',
+  drawing_theme: 'Thème',
+  drawing_system: 'Système',
+  drawing_light: 'Clair',
+  drawing_dark: 'Sombre',
 }
 
 const ru: typeof ko = {
@@ -1210,6 +1270,16 @@ const ru: typeof ko = {
   sync_cancelled: 'Изменение отклонено в Orca.',
   sync_next: 'Следующий запуск',
   sync_last: 'Последний запуск',
+  drawing_label: 'Схема Excalidraw',
+  drawing_source: 'Текст схемы',
+  drawing_expand: 'Во весь экран',
+  drawing_empty: 'Схема пуста.',
+  drawing_invalid: 'Не удалось прочитать схему Excalidraw.',
+  drawing_fit: 'Вписать схему',
+  drawing_theme: 'Тема',
+  drawing_system: 'Системная',
+  drawing_light: 'Светлая',
+  drawing_dark: 'Тёмная',
 }
 
 const STRINGS = { ko, en, ja, de, es, fr, ru }

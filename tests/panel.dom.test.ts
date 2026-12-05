@@ -14,6 +14,11 @@ const PROJECT_PLAN = `${PROJECTS}/Проектный план.md`
 const INBOX = `${ROOT}/Входящие`
 const INBOX_ITEM = `${INBOX}/Разобрать.md`
 const TEMPLATE = `${ROOT}/Шаблоны/План проекта.md`
+const DRAWING = `${ROOT}/Схема.excalidraw.md`
+const DRAWING_TEXT = [
+  '---', 'excalidraw-plugin: parsed', '---', '# Excalidraw Data', '## Text Elements', 'Тест схемы ^a', '## Drawing', '```json',
+  JSON.stringify({ elements: [{ id: 'a', type: 'text', x: 10, y: 20, width: 100, height: 26, text: 'Тест схемы' }] }), '```',
+].join('\n')
 const projectText = [
   '---', 'tags: [work, planning]', 'status: active', 'date: 2026-04-01', 'owner: Maria', '---',
   '# Альфа', '  - [ ] проверить  ', '## Сроки', 'НЕТОЧНО, но ТОЧНО <img src=x> СРОКИ СВЕРЕНЫ',
@@ -114,6 +119,7 @@ test('панель открывает и редактирует заметки, 
   const mentionInputs: Input<'vault.linkMention'>[] = []
   const templateInputs: Input<'vault.createFromTemplate'>[] = []
   const dailyInputs: Input<'vault.daily'>[] = []
+  const openInOrcaInputs: Input<'vault.openInOrca'>[] = []
   const syncChecks: Input<'vault.syncStatus'>[] = []
   const syncRuns: Input<'vault.syncNow'>[] = []
   const syncResolves: Input<'vault.syncResolve'>[] = []
@@ -145,6 +151,10 @@ test('панель открывает и редактирует заметки, 
     'vault.list': ({ dir = ROOT }) => [...folders, ...notes.keys()].filter((path) => path.slice(0, path.lastIndexOf('/')) === dir)
       .map((path) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), dir: folders.has(path) })),
     'vault.read': ({ path }) => ({ text: read(path) }),
+    'vault.openInOrca': (input) => {
+      openInOrcaInputs.push(input)
+      return { ok: true }
+    },
     'vault.links': ({ path }) => ({
       outgoing: [],
       backlinks: path === ALPHA && mentionLinked ? [{ name: 'Проектный план.md', path: PROJECT_PLAN, dir: false }] : [],
@@ -180,7 +190,9 @@ test('панель открывает и редактирует заметки, 
       notes.set(path, lines.join(text.includes('\r\n') ? '\r\n' : '\n'))
       return { ok: true }
     },
-    'vault.embed': ({ target }) => target === 'План#Все сроки'
+    'vault.embed': ({ target }) => /^Схема\.excalidraw(?:\.md)?$/.test(target)
+      ? { path: DRAWING, name: 'Схема.excalidraw', text: read(DRAWING) }
+      : target === 'План#Все сроки'
       ? { path: PLAN, name: 'План', text: read(PLAN).slice('# План\n'.length) }
       : { path: ALPHA, name: 'Альфа', text: read(ALPHA) },
     'vault.health': () => ({
@@ -701,6 +713,32 @@ test('панель открывает и редактирует заметки, 
   inboxCount = 1
   events.get('vault.changed')!({ root: ROOT, paths: [INBOX_ITEM] })
   await until(() => content('#inbox-badge') === '1', 'изменение хранилища обновило бейдж')
+
+  await t.test('схема открывается в панели и встраивается тремя вариантами wikilink', async () => {
+    notes.set(DRAWING, DRAWING_TEXT)
+    const plan = read(PLAN)
+    notes.set(PLAN, `${plan}\n\n![[Схема.excalidraw]]\n![[Схема.excalidraw.md]]\n![[Схема.excalidraw|300]]`)
+    events.get('vault.changed')!({ root: ROOT, paths: [DRAWING, PLAN] })
+    await until(() => document.querySelector(`button[data-path="${DRAWING}"]`), 'новая схема появилась в дереве')
+    click(`button[data-path="${DRAWING}"]`)
+    await current('Схема.excalidraw')
+    assert.equal(content('#viewer-body .excalidraw-svg text'), 'Тест схемы')
+    assert.equal(element<HTMLDetailsElement>('.drawing-source').open, false)
+    assert.equal(content('.drawing-source summary'), 'Drawing source')
+    assert.ok(!content('#viewer-body')?.includes('Text Elements'))
+    click('.drawing-source summary')
+    await until(() => content('.drawing-source pre')?.includes('## Drawing'), 'сырой текст доступен только по раскрытию')
+    click('#viewer-body .drawing-preview')
+    await until(() => openInOrcaInputs.length === 1, 'схема открывается в редакторе по клику')
+    assert.deepEqual(openInOrcaInputs[0], { root: ROOT, path: DRAWING })
+    click(`button[data-path="${PLAN}"]`)
+    await until(() => document.querySelectorAll('#viewer-body .note-embed .excalidraw-svg').length === 3, 'оба суффикса и ширина разрешаются')
+    const previews = document.querySelectorAll<InstanceType<typeof window.HTMLButtonElement>>('#viewer-body .note-embed .drawing-preview')
+    assert.equal(previews[2].style.width, '300px')
+    assert.equal(previews[0].style.width, '')
+    assert.equal(previews[2].querySelector('text')?.textContent, 'Тест схемы')
+    notes.set(PLAN, plan)
+  })
 
   await t.test('синхронизация показывает статус, обрабатывает конфликты и сохраняет расписание', async () => {
     const mark = element('#sync-indicator')

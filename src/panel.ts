@@ -7,6 +7,8 @@ import { headingAnchor, IMAGE_EXT, parseBlocks, parseFrontmatter, parseInline, t
 import { applyLocale, cycleLang, setLang, t, type Key } from './i18n.ts'
 import { highlight } from './highlight.ts'
 import { createSuggestField } from './suggest-field.ts'
+import { DRAWING_PATH, parseExcalidraw } from './excalidraw.ts'
+import { renderExcalidraw } from './excalidraw-render.ts'
 import type { AgentKind, Events, GraphTabState, HealthIssue, HealthKind, Input, Mention, NoteHit, Output, RequestName, SyncAutomation, SyncStatus } from './protocol.ts'
 
 type Orca = {
@@ -980,8 +982,27 @@ function renderNote(opened: Opened, text: string, preserve: boolean): void {
   noteDependencies = new Set()
   const { props } = parseFrontmatter(text)
   renderProperties(props, propsOpen)
-  const blocks = parseBlocks(text)
-  viewerBody.replaceChildren(...renderBlocks(blocks, { root: opened.root, path: opened.entry.path, dependencies: noteDependencies }))
+  const ctx = { root: opened.root, path: opened.entry.path, dependencies: noteDependencies }
+  const isDrawing = DRAWING_PATH.test(ctx.path)
+  const rawStart = isDrawing ? /^ {0,3}#{1,6}[ \t]+(?:Excalidraw Data|Text Elements|Drawing)[ \t]*\r?$/m.exec(text)?.index ?? 0 : text.length
+  const blocks = parseBlocks(isDrawing ? text.slice(0, rawStart) : text)
+  const body = renderBlocks(blocks, ctx)
+  if (isDrawing) {
+    body.unshift(drawingPreview(text, ctx.root, ctx.path))
+    const raw = document.createElement('details')
+    raw.className = 'links drawing-source'
+    const summary = document.createElement('summary')
+    summary.textContent = t('drawing_source')
+    raw.append(summary)
+    raw.addEventListener('toggle', () => {
+      if (!raw.open || raw.childElementCount > 1) return
+      const pre = document.createElement('pre')
+      pre.textContent = text.slice(rawStart)
+      raw.append(pre)
+    })
+    body.push(raw)
+  }
+  viewerBody.replaceChildren(...body)
   renderToc(blocks, tocOpen)
   if (preserve) window.scrollTo(scrollLeft, scrollTop)
 }
@@ -1018,11 +1039,14 @@ function goBack(): void {
 }
 viewerBack.addEventListener('click', goBack)
 
-viewerOpen.addEventListener('click', () => {
-  if (!viewing) return
-  request('vault.openInOrca', { root: viewing.root, path: viewing.entry.path }).catch((error: unknown) => {
-    say(t(errorCode(error) === 'unavailable' ? 'open_need_workspace' : 'open_failed'))
+function openInOrca(root: string, path: string): void {
+  void request('vault.openInOrca', { root, path }).catch((error: unknown) => {
+    if (currentVault()?.path === root) say(t(errorCode(error) === 'unavailable' ? 'open_need_workspace' : 'open_failed'))
   })
+}
+
+viewerOpen.addEventListener('click', () => {
+  if (viewing) openInOrca(viewing.root, viewing.entry.path)
 })
 
 async function reveal(root: string, path: string): Promise<void> {
@@ -1258,24 +1282,54 @@ function wikiButton(ctx: RenderContext, label: string, target: string, path?: st
   return button
 }
 
+function drawingPreview(text: string, root: string, path: string, width?: number): HTMLElement {
+  const scene = parseExcalidraw(text)
+  const drawn = scene ? renderExcalidraw(scene, document) : null
+  if (!drawn) {
+    const message = document.createElement('span')
+    message.className = 'hint'
+    message.textContent = t(scene ? 'drawing_empty' : 'drawing_invalid')
+    return message
+  }
+  const preview = document.createElement('button')
+  preview.className = 'drawing-preview'
+  preview.type = 'button'
+  if (width) preview.style.width = `${width}px`
+  drawn.svg.setAttribute('aria-hidden', 'true')
+  const expand = document.createElement('span')
+  expand.className = 'drawing-expand'
+  expand.append(svgIcon(['M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7'], 'drawing-expand-icon'), t('drawing_expand'))
+  preview.setAttribute('aria-label', `${t('drawing_expand')}: ${fileName(path).replace(DRAWING_PATH, '')}`)
+  preview.append(drawn.svg, expand)
+  preview.addEventListener('click', () => openInOrca(root, path))
+  return preview
+}
+
 function embedNode(part: Extract<Inline, { kind: 'embed' }>, ctx: RenderContext): HTMLElement {
   const { target, label } = part
   const { name: noteName, heading } = splitTarget(target)
-  if (ctx.embedded || !noteName) return wikiButton(ctx, label, target)
+  const drawing = !heading && DRAWING_PATH.test(noteName)
+  const width = drawing && /^\d{1,5}$/.test(label) ? Number(label) : 0
+  if (ctx.embedded || !noteName) return wikiButton(ctx, width ? noteName : label, target)
   const frame = document.createElement('span')
   frame.className = 'note-embed'
   const title = document.createElement('span')
   title.className = 'embed-title'
-  title.append(wikiButton(ctx, label, target))
+  const fallbackName = width ? noteName : label
+  title.append(wikiButton(ctx, fallbackName, target))
   frame.append(title)
   void request('vault.embed', { root: ctx.root, from: ctx.path, target }).then(({ path, name, text }) => {
     if (!frame.isConnected) return
     if (!path || path === ctx.path) {
-      frame.replaceWith(wikiButton(ctx, label, target))
+      frame.replaceWith(wikiButton(ctx, fallbackName, target))
       return
     }
     ctx.dependencies.add(path)
-    title.replaceChildren(wikiButton(ctx, label === target && !heading ? name : label, target, path))
+    title.replaceChildren(wikiButton(ctx, width || label === target && !heading ? name : label, target, path))
+    if (!heading && DRAWING_PATH.test(path)) {
+      frame.append(drawingPreview(text, ctx.root, path, width))
+      return
+    }
     // Ответ embed — дословный срез, а toggleTask принимает строку полного файла.
     let offset: number | null = null
     const lineOffset = async () => {
@@ -1288,7 +1342,7 @@ function embedNode(part: Extract<Inline, { kind: 'embed' }>, ctx: RenderContext)
       return offset
     }
     frame.append(...renderBlocks(parseBlocks(text), { root: ctx.root, path, dependencies: ctx.dependencies, embedded: true, lineOffset }))
-  }).catch(() => frame.replaceWith(wikiButton(ctx, label, target)))
+  }).catch(() => frame.replaceWith(wikiButton(ctx, fallbackName, target)))
   return frame
 }
 
