@@ -14,19 +14,20 @@ Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sideba
 
 ## Features
 
-- **Layout**: a vault menu at the top (`+` adds a folder, `−` removes it from the list; files are never deleted), then a Notes · Search · Graph · Problems segmented control, then the open note. Header buttons: quick open, capture, today, help.
+- **Layout**: a vault menu at the top (`+` adds a folder, `−` removes it from the list; files are never deleted), then a Notes · Graph · Problems segmented control, then the open note. Header buttons: quick open, capture, inbox, today, help.
 - **Live updates**: the worker watches the vault folder; a note changed on disk (by an agent, Orca or sync) refreshes the tree, the open note, links, search and the graph without a reload.
-- **Notes**: a Finder-style tree; the selected folder is where *New note* and *New folder* create. Right-click works too.
+- **Notes**: a Finder-style tree; the selected folder is where *New note* and *New folder* create. Right-click works too. *New note* offers an empty note or a template: notes whose name starts with `_Шаблон` or `Шаблон`, and notes in `Шаблоны`/`Templates` folders. `{{title}}`, `{{date}}`, `{{time}}` and `{{date:YYYY-MM-DD HH:mm}}` are filled in.
 - **Move / rename** (note toolbar or right-click): moves a note or image to another folder and rewrites relative `![](…)`/`[](…)` paths in it and in every note that points to it, plus `[[path/links]]`.
 - **Reading**: headings, lists, tables, code blocks with highlighting, quotes and Obsidian callouts, images (`![[photo.png|300]]`, `![alt](path)`), `![[Note]]` / `![[Note#Section]]` embeds, `**bold**`, `*italic*`, `` `code` ``, `[text](url)` links, `[[wikilinks]]` (`[[note#section]]` scrolls to the section) and `#tags`. Front matter shows as property chips (tags, status, dates); notes with 3+ headings get a table of contents.
 - **Checkboxes**: clicking `- [ ]` writes `- [x]` to the file; if the line changed on disk meanwhile, nothing is written and the note reloads.
-- **Links**: every note lists its links, backlinks and links to notes not created yet. Back (⌘[) returns.
-- **Graph**: *This note* with depth 1 or 2; *Whole vault* the 150 most connected notes, filtered by top-level folder; service hubs (names starting with `_`) hidden by default. Wheel zooms, drag pans, ⟲ resets.
+- **Links**: every note lists its links, backlinks and links to notes not created yet. Back (⌘[) returns. *Unlinked mentions* lists other notes that name this note in plain text; *Link* turns one mention into `[[full/path|text]]`.
+- **Graph**: *This note* with depth 1 or 2; *Whole vault* the 150 most connected notes, filtered by top-level folder; service hubs (names starting with `_`) hidden by default. Wheel zooms, drag pans, ⟲ resets. A legend colours nodes by top-level folder; clicking a folder highlights its notes, and an active search highlights its results. *Full screen* opens the graph in an Orca editor tab (with its own toolbar and a *Highlight* name filter); clicking a node there opens the note in Orca.
 - **Search**: names first, then text, with a snippet around the match; filters by folder, tag and status. ⌘F jumps here.
 - **Quick open** (⌘O / ⌘P): fuzzy search over note names.
 - **Capture**: a title and text go to `Входящие/YYYY-MM-DD_slug.md` with `status: необработано` and a line in `_Индекс_входящих.md`, like `capture_to_inbox.py`.
-- **Today**: opens `Ежедневник/YYYY-MM-DD.md`, creating a skeleton if it does not exist.
-- **Problems**: broken image paths, `![[image]]` embeds Orca cannot show, `[[links]]` to missing notes, notes without links.
+- **Inbox**: the header badge and Orca's status bar show how many `Входящие` notes are `необработано`. The inbox button lists them; *Process with agent* starts the chosen agent (Claude, Codex, OMP…) in the vault's workspace with a prompt to follow `_Гайд_ведения_базы_для_агента.md`, at most 10 notes per pass.
+- **Today**: opens `Ежедневник/YYYY-MM-DD.md`, creating a skeleton if it does not exist. The calendar button shows a month with dots on days that have a daily note.
+- **Problems**: broken image paths, `![[image]]` embeds Orca cannot show, `[[links]]` to missing notes, `[[links]]` Orca's editor cannot open (a shortened path or a name several notes share; write the full path from the vault root), notes without links.
 - **Open in Orca** (a tab in Orca's editor) and **Show in Finder** for the open note.
 - **Languages**: English, Korean, Japanese, German, Spanish, French and Russian. The language follows Orca's browser language; press **F2** to change it.
 - **Help**: the `?` button or **⌃H**.
@@ -65,11 +66,14 @@ This plugin runs its code in a separate Node.js process (`trusted-worker`) with 
 What the worker does:
 
 - **Reads** the vault folders you add, and the `.md` notes inside them (up to 1 MB per note).
-- **Creates** a folder or an empty `.md` note only when you choose *New folder* or *New note* and confirm the name.
-- **Writes** to notes only on your action: *Move* (the file and the links pointing to it), a checkbox click, *Capture* (new inbox note + inbox index line), *Today* (a new daily note skeleton).
+- **Creates** a folder or a `.md` note only when you choose *New folder* or *New note* (empty or from a template) and confirm the name.
+- **Writes** to notes only on your action: *Move* (the file and the links pointing to it), a checkbox click, *Capture* (new inbox note + inbox index line), *Today* (a new daily note skeleton), *Link* on an unlinked mention (one line of the other note).
+- **Writes** `.orca-obsidian.orcagraph` (graph tab settings) to the vault root and adds that name to the vault's `.gitignore` when you press *Full screen* on the graph.
 - **Watches** the vault folder for changes (`fs.watch`), skipping hidden folders and `node_modules`.
 - **Reads** the images the open note embeds, to show them in the panel.
-- **Lists** your Orca workspaces (`workspace:read`) and **opens** a note in Orca's editor (`workspace:write`) only when you press *Open in Orca*; shows a file in Finder only when you press that button.
+- **Lists** your Orca workspaces (`workspace:read`) and **opens** a note or the graph tab in Orca's editor (`workspace:write`) only when you ask; shows a file in Finder only when you press that button.
+- **Starts an agent** (`agent:launch`) in the vault's workspace only when you press *Process with agent*.
+- **Updates** its status bar item with the inbox count.
 - **Stores** the vault list and the language in the plugin's own storage (`storage:own`).
 
 It does not send data over the network.
@@ -79,7 +83,8 @@ It does not send data over the network.
 - External images and links (`https://…`) are not loaded: plugin panels have no network. They show as text with the address on hover. Numbered-list renumbering is not done.
 - Table column alignment is ignored; tables are always left-aligned.
 - Syntax highlighting is approximate: it uses keyword lists, not full language grammars.
-- Text editing happens in Orca (*Open in Orca*) or your own editor; the panel edits only checkboxes.
+- Text editing happens in Orca (*Open in Orca*) or your own editor; the panel edits only checkboxes and linked mentions.
+- In Orca's editor a `[[link]]` opens with ⌘-click (a plain click in preview). Orca resolves `[[a/b]]` only from the vault root and a bare `[[name]]` only when one note has that name; the Problems tab lists links that break these rules.
 
 ## Development
 

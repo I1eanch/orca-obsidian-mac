@@ -6,12 +6,12 @@ const escaped = (text: string, position: number): boolean => {
   return (position - start) % 2 !== 0
 }
 
-export function maskCode(text: string): string {
+export function maskCode(text: string, fill: ' ' | '\0' = ' '): string {
   if (!text.includes('`') && !text.includes('~~~')) return text
   const chunks: string[] = []
   let last = 0
   const mask = (start: number, end: number) => {
-    chunks.push(text.slice(last, start), text.slice(start, end).replace(/[^\r\n]/g, ' '))
+    chunks.push(text.slice(last, start), text.slice(start, end).replace(/[^\r\n]/g, fill))
     last = end
   }
   const inline = (start: number, end: number) => {
@@ -64,8 +64,8 @@ export function frontmatter(text: string): { yaml: string; end: number } | undef
   if (match) return { yaml: text.slice(opener, match.index), end: close.lastIndex }
 }
 
-export type WikiLink = { kind: 'wiki'; image: boolean; at: number; start: number; end: number; target: string; raw: string }
-export type MarkdownLink = { kind: 'markdown'; image: boolean; at: number; start: number; end: number; target: string }
+export type WikiLink = { kind: 'wiki'; image: boolean; at: number; start: number; end: number; after: number; target: string; raw: string }
+export type MarkdownLink = { kind: 'markdown'; image: boolean; at: number; start: number; end: number; after: number; target: string }
 const WIKI = /(!?)\[\[([^\]\r\n]+)\]\]/g
 const LINK_TOKEN = /(!?)\[\[([^\]\r\n]+)\]\]|!?\[|\]|[\r\n]/g
 const WIKI_SUFFIX = /\\?\||#/
@@ -78,7 +78,7 @@ function wiki(text: string, match: RegExpExecArray): WikiLink {
   const path = raw.split(WIKI_SUFFIX, 1)[0]
   const target = path.trim()
   const start = valueAt + path.length - path.trimStart().length
-  return { kind: 'wiki', image: !!bang, at, start, end: start + target.length, target, raw }
+  return { kind: 'wiki', image: !!bang, at, start, end: start + target.length, after: at + match[0].length, target, raw }
 }
 
 export function* wikiLinks(text: string): IterableIterator<WikiLink> {
@@ -108,7 +108,7 @@ function destination(text: string, at: number): { after: number; end: number; ta
       depth--
     } else if (!depth && (c === ' ' || c === '\t')) break
   }
-  if (start === end || angle && text[end] !== '>') return
+  if (angle && text[end] !== '>') return
   LINK_TAIL.lastIndex = end + Number(angle)
   if (!LINK_TAIL.test(text)) return
   return { after: LINK_TAIL.lastIndex, end: end + Number(angle), target: text.slice(start, end) }
@@ -134,7 +134,7 @@ export function* sourceLinks(text: string): IterableIterator<WikiLink | Markdown
       const dest = destination(text, pos)
       if (!dest) continue
       tokens.lastIndex = dest.after
-      yield { kind: 'markdown', ...open, start: pos, end: dest.end, target: dest.target }
+      yield { kind: 'markdown', ...open, start: pos, ...dest }
     }
   }
 }

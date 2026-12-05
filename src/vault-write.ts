@@ -5,8 +5,60 @@ import { IMAGE_EXT } from './markdown.ts'
 import { sourceLinks } from './markdown-source.ts'
 import type { Input, Output } from './protocol.ts'
 import type { VaultCache } from './vault-cache.ts'
-import { entryStat, existing, NOTE_EXT, pathKey, relativeHref, relativePath, relativeTarget, replaceNote, stageWrite, vaultError, visiblePath } from './vault-files.ts'
-import { isValidName } from './names.ts'
+import { entryStat, existing, expectedLine, NOTE_EXT, pathKey, relativeHref, relativePath, relativeTarget, replaceNote, stageWrite, vaultError, visiblePath } from './vault-files.ts'
+import { isValidName, noteFileName } from './names.ts'
+
+export function createEntry(
+  cache: VaultCache, parent: string, kind: 'folder' | 'note', name: string, render?: (title: string) => string,
+): { path: string } {
+  const dir = visiblePath(cache.root, parent)
+  existing(cache.root, dir, 'dir')
+  if (!isValidName(name)) throw vaultError('invalid_params', 'invalid name')
+  const fileName = kind === 'note' ? noteFileName(name) : name.trim()
+  const path = join(dir, fileName)
+  if (kind === 'folder') mkdirSync(path)
+  else writeFileSync(path, render?.(noteName(fileName)) ?? '', { flag: 'wx' })
+  cache.written(path)
+  return { path }
+}
+
+const GRAPH_TAB_FILE = '.orca-obsidian.orcagraph'
+
+export function graphTabState(root: string, input: Input<'vault.graphTab'>): Input<'vault.graphTab'> {
+  const { scope, focus, depth, folder, hideHubs, highlight } = input
+  if ((scope !== 'local' && scope !== 'global') ||
+    (focus != null && typeof focus !== 'string') || (folder != null && typeof folder !== 'string') ||
+    (depth !== undefined && depth !== 1 && depth !== 2) ||
+    (hideHubs !== undefined && typeof hideHubs !== 'boolean') ||
+    (highlight !== undefined && (!Array.isArray(highlight) || [...highlight].some((path) => typeof path !== 'string')))) {
+    throw vaultError('invalid_params', 'invalid graph tab settings')
+  }
+  return { root, scope, focus, depth, folder, hideHubs, highlight }
+}
+
+export function writeGraphTab(state: Input<'vault.graphTab'>): string {
+  const { root } = state
+  const path = join(root, GRAPH_TAB_FILE)
+  const ignorePath = join(root, '.gitignore')
+  const graph = entryStat(path)
+  const ignore = entryStat(ignorePath)
+  if (graph) existing(root, path, 'file')
+  if (ignore) existing(root, ignorePath, 'file')
+  const before = ignore ? readFileSync(ignorePath, 'utf8') : ''
+  const listed = before.split(/\r?\n/).some((line) => {
+    const rule = line.trimEnd()
+    return rule === GRAPH_TAB_FILE || rule === `/${GRAPH_TAB_FILE}`
+  })
+  if (!listed) {
+    const newline = before.includes('\r\n') ? '\r\n' : '\n'
+    const separated = before && !before.endsWith('\n') ? before + newline : before
+    const text = separated + GRAPH_TAB_FILE + newline
+    if (ignore) replaceNote(ignorePath, text, ignore.mode)
+    else writeFileSync(ignorePath, text, { flag: 'wx' })
+  }
+  replaceNote(path, JSON.stringify(state, null, 2) + '\n', graph?.mode ?? 0o600)
+  return path
+}
 
 function moveRewriter(cache: VaultCache, from: string, to: string, sameSource: (path: string) => boolean) {
   const index = cache.syncIndex()
@@ -313,20 +365,10 @@ tags: [daily, dashboard]
 }
 
 export function toggleTask(cache: VaultCache, path: string, { line, expected, checked }: Input<'vault.toggleTask'>): Output<'vault.toggleTask'> {
-  if (!Number.isSafeInteger(line) || line < 1) throw vaultError('invalid_params', 'invalid line number')
   const stat = existing(cache.root, path, 'file')
   const text = readFileSync(path, 'utf8')
-  let start = 0
-  for (let n = 1; n < line; n++) {
-    const next = text.indexOf('\n', start)
-    if (next < 0) throw vaultError('conflict', 'task text changed')
-    start = next + 1
-  }
-  const next = text.indexOf('\n', start)
-  const end = next < 0 ? text.length : next - Number(text[next - 1] === '\r')
-  const row = text.slice(start, end)
-  if (row !== expected) throw vaultError('conflict', 'task text changed')
-  const task = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])\](?=[ \t]|$)/.exec(row)
+  const start = expectedLine(text, line, expected)
+  const task = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])\](?=[ \t]|$)/.exec(expected)
   if (!task) throw vaultError('invalid_params', 'line is not a task')
   if ((task[2] !== ' ') !== checked) {
     const marker = start + task[1].length

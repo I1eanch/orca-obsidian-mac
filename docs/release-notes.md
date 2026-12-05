@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.10.0
+
+- Graph in an Orca editor tab: *Full screen* writes `.orca-obsidian.orcagraph` (git-ignored) to the vault root and opens it with the plugin's graph editor. Clicking a node opens the note in Orca.
+- Graph legend by top-level folder (click to highlight a folder); search results are highlighted on the graph.
+- Inbox: count in the header and in Orca's status bar, a list, and *Process with agent*, which starts an agent in the vault's workspace. Needs `agent:launch`.
+- Unlinked mentions under backlinks, with *Link*, which writes `[[full/path|text]]`.
+- New note from a template; a month calendar for daily notes.
+- Problems: `[[links]]` Orca's editor cannot open (shortened paths, names several notes share).
+
 ## 0.9.0
 
 - Live updates: the worker watches the vault and updates its index per changed file; the panel refreshes the tree, open note, links, search, graph and Problems.

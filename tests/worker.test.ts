@@ -44,6 +44,8 @@ test('activate регистрирует весь набор запросов п�
     'vault.image': true, 'vault.imageChunk': true, 'vault.openInOrca': true, 'vault.reveal': true, 'vault.pickFolder': true,
     'vault.search': true, 'vault.graph': true, 'vault.switcher': true, 'vault.facets': true, 'vault.health': true,
     'vault.move': true, 'vault.capture': true, 'vault.daily': true, 'vault.toggleTask': true, 'vault.embed': true,
+    'vault.graphTab': true, 'vault.inbox': true, 'vault.processInbox': true, 'vault.mentions': true, 'vault.linkMention': true,
+    'vault.templates': true, 'vault.createFromTemplate': true, 'vault.dailyMonth': true,
   } satisfies Record<RequestName, true>
   assert.deepEqual([...handlers.keys()].sort(), Object.keys(names).sort())
 })
@@ -266,9 +268,11 @@ async function waitForWatcher(events: EventEmitter, probe: string) {
 
 test('watch сообщает изменённый путь и обновляет поиск без учёта скрытых файлов', async (t) => {
   const { root, put, request, events } = fixture(t)
-  const path = put('Папка/Заметка.md', 'старый текст')
+  const path = put('Входящие/Заметка.md', '---\nstatus: необработано\n---\nстарый текст')
   const hidden = put('.obsidian/Приватное.md', 'закрытый текст')
   const probe = put('Папка/_WatchProbe.md')
+  const counts: Events['vault.inboxCount'][] = []
+  events.on('vault.inboxCount', (event) => counts.push(event))
   request('vault.list', {})
   assert.equal(request('vault.search', { query: 'старый текст' }).results[0].path, path)
   await waitForWatcher(events, probe)
@@ -282,11 +286,12 @@ test('watch сообщает изменённый путь и обновляет
   renameSync(temp, path)
   const [event]: [Events['vault.changed']] = await changed as [Events['vault.changed']]
   assert.deepEqual(event, { root, paths: [path] })
+  assert.deepEqual(counts, [{ root, count: 1 }, { root, count: 0 }])
   assert.deepEqual(request('vault.search', { query: 'старый текст' }).results, [])
   assert.deepEqual(request('vault.search', { query: 'новый текст' }).results.map(({ path }) => path), [path])
 
   const renamed = once(events, 'vault.changed', { signal: abort.signal })
-  const to = join(root, 'Папка/Переименована.md')
+  const to = join(root, 'Входящие/Переименована.md')
   renameSync(path, to)
   const [update]: [Events['vault.changed']] = await renamed as [Events['vault.changed']]
   assert.deepEqual(new Set(update.paths), new Set([path, to]))
@@ -512,4 +517,37 @@ test('health возвращает понятную ошибку при нева�
   put('Документ.md')
   put('.orca-obsidian.json', '{"health":')
   assert.throws(() => request('vault.health', {}), { code: 'invalid_params', message: /\.orca-obsidian\.json.*invalid JSON/i })
+})
+
+test('health отличает пути и неоднозначные имена, которые не открываются в Orca', (t) => {
+  const { put, request } = fixture(t)
+  put('Проекты/Команда/Отчёт.md')
+  put('Архив/Отчёт.md')
+  put('Проекты/План.md')
+  put('Память/Краткий.md')
+  const note = put('_Проверка.md', [
+    '[[Команда/Отчёт#Итоги|псевдоним]]', '[[Проекты/Команда/Отчёт]]',
+    '[[Архив/Отчёт.md]]', '[[План]]', '[[Отчёт\\|кратко]]',
+    '[[  ././ПАМЯТЬ\\КРАТКИИ\u0306.MD#Глава  ]]', '[[Не существует]]', '[[План.md]]',
+  ].join('\n'))
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'orca-link', note, line: 1, target: 'Команда/Отчёт#Итоги' },
+    { kind: 'orca-link', note, line: 5, target: 'Отчёт' },
+    { kind: 'broken-link', note, line: 7, target: 'Не существует' },
+  ])
+})
+
+test('health применяет исключения файлов и frontmatter к несовместимым ссылкам Orca', (t) => {
+  const { put, request } = fixture(t)
+  put('.orca-obsidian.json', JSON.stringify({ health: { linkIgnoreFiles: ['Игнор/**'], linkIgnoreFrontmatter: ['source'] } }))
+  put('Проекты/Команда/Документ.md')
+  put('Игнор/Шаблон.md', '[[Команда/Документ]]')
+  const note = put('_Заметка.md', [
+    '---', 'source: ["[[Команда/Документ]]"]', '---',
+    '`[[Команда/Документ]]` [[Команда/Документ]] [[{{date:YYYY-MM-DD}}]] ![[нет.png]]',
+  ].join('\n'))
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'orca-link', note, line: 4, target: 'Команда/Документ' },
+    { kind: 'wiki-image', note, line: 4, target: 'нет.png' },
+  ])
 })

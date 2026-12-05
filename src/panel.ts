@@ -2,12 +2,12 @@
 // Файлы читает воркер (src/worker.ts); здесь только интерфейс. Список хранилищ — в storage:own.
 import { addVault, emptyState, removeVault, selectVault, type Vault, type VaultState } from './vaults.ts'
 import type { Entry } from './tree.ts'
-import { layout } from './graph.ts'
+import { createGraphView, graphHint as describeGraph } from './graph-view.ts'
 import { headingAnchor, IMAGE_EXT, parseBlocks, parseFrontmatter, parseInline, type Block, type Inline, type ListItem, type Properties } from './markdown.ts'
-import { cycleLang, setLang, t, type Key } from './i18n.ts'
+import { applyLocale, cycleLang, setLang, t, type Key } from './i18n.ts'
 import { highlight } from './highlight.ts'
-import { suggest, type Suggestion, type SuggestOption } from './suggest.ts'
-import type { Events, HealthIssue, HealthKind, Input, NoteHit, Output, RequestName } from './protocol.ts'
+import { createSuggestField } from './suggest-field.ts'
+import type { AgentKind, Events, GraphTabState, HealthIssue, HealthKind, Input, Mention, NoteHit, Output, RequestName } from './protocol.ts'
 
 type Orca = {
   storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> }
@@ -34,9 +34,6 @@ const byId = <T extends HTMLElement>(id: string): T => document.getElementById(i
 const STATE_KEY = 'vaultState'
 const LANG_KEY = 'lang'
 const NS = 'http://www.w3.org/2000/svg'
-// Цвета групп графа (группа — папка верхнего уровня).
-const PALETTE = ['#7c5cff', '#2fb5a3', '#f0a020', '#ef6f8a', '#3b9eff', '#84cc16', '#c084fc', '#f97316']
-const LABEL_MAX = 28
 
 const shell = byId<HTMLElement>('shell')
 const status = byId<HTMLParagraphElement>('status')
@@ -60,6 +57,14 @@ const graphDepth = byId<HTMLSelectElement>('graph-depth')
 const graphFolder = byId<HTMLSelectElement>('graph-folder')
 const graphHubs = byId<HTMLInputElement>('graph-hubs')
 const graphReset = byId<HTMLButtonElement>('graph-reset')
+const graphFull = byId<HTMLButtonElement>('graph-full')
+const graph = createGraphView({
+  svg: graphSvg, legend: byId('graph-legend'), reset: graphReset,
+  openNode(path) {
+    const root = currentVault()?.path
+    if (root) void openNote(root, noteEntry(path))
+  },
+})
 const viewer = byId<HTMLElement>('viewer')
 const viewerBack = byId<HTMLButtonElement>('viewer-back')
 const viewerTitle = byId<HTMLHeadingElement>('viewer-title')
@@ -70,12 +75,14 @@ const viewerToc = byId<HTMLDetailsElement>('viewer-toc')
 const viewerOpen = byId<HTMLButtonElement>('viewer-open')
 const linksOut = byId<HTMLDetailsElement>('links-out')
 const linksIn = byId<HTMLDetailsElement>('links-in')
+const mentionsPanel = byId<HTMLDetailsElement>('mentions')
 const menu = byId<HTMLDivElement>('ctx')
 const help = byId<HTMLElement>('help')
 const moveDialog = byId<HTMLDialogElement>('move-dialog')
 const captureDialog = byId<HTMLDialogElement>('capture-dialog')
 const switcherDialog = byId<HTMLDialogElement>('switcher-dialog')
-const dialogs = [moveDialog, captureDialog, switcherDialog]
+const inboxDialog = byId<HTMLDialogElement>('inbox-dialog')
+const dialogs = [moveDialog, captureDialog, switcherDialog, inboxDialog]
 
 let state: VaultState = emptyState
 let tab: Tab = 'notes'
@@ -88,7 +95,7 @@ const history: Opened[] = []
 const expanded = new Set<string>()
 // Папка, выбранная в дереве: туда создаются новые заметки и папки. null — корень хранилища.
 let selectedDir: string | null = null
-let creating: { dir: string; kind: 'folder' | 'note' } | null = null
+let creating: { dir: string; kind: 'folder' | 'note'; template?: string } | null = null
 // Ответы воркера приходят асинхронно: рисуем только ответ на последний запрос.
 let treeToken = 0
 let graphToken = 0
@@ -97,6 +104,7 @@ let searchToken = 0
 let noteToken = 0
 let refreshToken = 0
 let healthToken = 0
+let searchHighlight: Set<string> | null = null
 
 // Lucide (ISC). Строим через DOM API: в разметку не попадает пользовательский текст.
 const FOLDER = ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z']
@@ -149,7 +157,7 @@ async function save(next: VaultState): Promise<void> {
     clearImages()
     facetRequest = null
     searchFacetData = null
-    for (const filter of searchFilters) filter.options = []
+    for (const filter of searchFilters) filter.setOptions([])
     resetSearch()
     syncSearchView()
     tree.scrollTop = 0
@@ -159,7 +167,10 @@ async function save(next: VaultState): Promise<void> {
     for (const dialog of dialogs) if (dialog.open) dialog.close()
     menu.hidden = true
     pendingChanges.clear()
-    graphSvg.replaceChildren()
+    graph.clear()
+    closePopover(templatesMenu, newNote)
+    closePopover(dailyPopover, dailyOpen)
+    setInboxCount(null)
     graphHint.textContent = ''
     expanded.clear()
     selectedDir = null
@@ -176,7 +187,7 @@ function render(): void {
   empty.hidden = state.vaults.length > 0
   browser.hidden = !current
   confirmBox.hidden = true
-  for (const id of ['switcher-open', 'capture-open', 'daily-open']) byId<HTMLButtonElement>(id).disabled = !current
+  for (const id of ['switcher-open', 'capture-open', 'daily-open', 'inbox-open']) byId<HTMLButtonElement>(id).disabled = !current
   vaultSelect.replaceChildren(
     ...state.vaults.map((v) => {
       const option = new Option(v.name, v.path, false, v.path === state.current)
@@ -188,6 +199,7 @@ function render(): void {
   showTab(tab)
   void runSearch()
   void renderTree()
+  if (current) void refreshInbox(current.path)
 }
 
 vaultSelect.addEventListener('change', () => void save(selectVault(state, vaultSelect.value)))
@@ -419,10 +431,10 @@ function newItemRow(root: string, dir: string, kind: 'folder' | 'note'): HTMLLIE
   return li
 }
 
-async function startCreate(kind: 'folder' | 'note', dir: string): Promise<void> {
+async function startCreate(kind: 'folder' | 'note', dir: string, template?: string): Promise<void> {
   const current = currentVault()
   if (!current) return
-  creating = { dir, kind }
+  creating = { dir, kind, template }
   if (dir !== current.path) expanded.add(dir)
   showTab('notes')
   await renderTree()
@@ -430,17 +442,20 @@ async function startCreate(kind: 'folder' | 'note', dir: string): Promise<void> 
 }
 
 async function commitCreate(root: string, dir: string, name: string): Promise<void> {
-  const kind = creating?.kind
-  if (!kind) return
+  const draft = creating
+  if (!draft) return
+  const { kind, template } = draft
   const trimmed = name.trim()
   if (!trimmed) {
     say(t('enter_name'))
     return
   }
   try {
-    const { path } = await request('vault.create', { root, dir, kind, name: trimmed })
+    const { path } = template
+      ? await request('vault.createFromTemplate', { root, dir: dir.slice(root.length).replace(/^[\\/]+/, ''), name: trimmed, template })
+      : await request('vault.create', { root, dir, kind, name: trimmed })
     if (currentVault()?.path !== root) return
-    creating = null
+    if (creating === draft) creating = null
     say(t(kind === 'folder' ? 'folder_created' : 'note_created'))
     if (kind === 'folder') selectedDir = path
     updatePanePath()
@@ -451,7 +466,70 @@ async function commitCreate(root: string, dir: string, name: string): Promise<vo
   }
 }
 
-byId('new-note').addEventListener('click', () => void startCreate('note', selectedDir ?? currentVault()?.path ?? ''))
+const newNote = byId<HTMLButtonElement>('new-note')
+const templatesMenu = byId<HTMLDivElement>('templates-menu')
+const templatesList = byId<HTMLDivElement>('templates-list')
+const templatesFeedback = byId<HTMLParagraphElement>('templates-feedback')
+let templateToken = 0
+let templateDir = ''
+
+function closePopover(popup: HTMLElement, trigger: HTMLButtonElement): void {
+  popup.hidden = true
+  trigger.setAttribute('aria-expanded', 'false')
+}
+
+function placePopover(popup: HTMLElement, trigger: HTMLButtonElement): void {
+  popup.hidden = false
+  trigger.setAttribute('aria-expanded', 'true')
+  const anchor = trigger.getBoundingClientRect()
+  popup.style.left = `${Math.max(4, Math.min(anchor.left, window.innerWidth - popup.offsetWidth - 4))}px`
+  popup.style.top = `${Math.max(4, Math.min(anchor.bottom + 4, window.innerHeight - popup.offsetHeight - 4))}px`
+}
+
+function keepPopover(popup: HTMLElement, trigger: HTMLButtonElement): void {
+  document.addEventListener('click', (event) => {
+    const target = event.target as Node
+    if (!popup.hidden && !popup.contains(target) && !trigger.contains(target)) closePopover(popup, trigger)
+  })
+}
+
+keepPopover(templatesMenu, newNote)
+byId('template-empty').addEventListener('click', () => {
+  closePopover(templatesMenu, newNote)
+  void startCreate('note', templateDir)
+})
+newNote.addEventListener('click', async () => {
+  const root = currentVault()?.path
+  if (!root) return
+  if (!templatesMenu.hidden) {
+    closePopover(templatesMenu, newNote)
+    return
+  }
+  const token = ++templateToken
+  templateDir = selectedDir ?? root
+  templatesList.replaceChildren()
+  templatesFeedback.textContent = ''
+  placePopover(templatesMenu, newNote)
+  byId('template-empty').focus()
+  try {
+    const { templates } = await request('vault.templates', { root })
+    if (token !== templateToken || templatesMenu.hidden || currentVault()?.path !== root) return
+    templatesList.replaceChildren(...templates.map(({ name, path, folder }) => {
+      const option = document.createElement('button')
+      option.type = 'button'
+      option.textContent = name
+      option.title = folder ? `${folder}/${name}` : name
+      option.addEventListener('click', () => {
+        closePopover(templatesMenu, newNote)
+        void startCreate('note', templateDir, path)
+      })
+      return option
+    }))
+    placePopover(templatesMenu, newNote)
+  } catch {
+    if (token === templateToken && !templatesMenu.hidden && currentVault()?.path === root) templatesFeedback.textContent = t('templates_failed')
+  }
+})
 byId('new-folder').addEventListener('click', () => void startCreate('folder', selectedDir ?? currentVault()?.path ?? ''))
 byId('refresh').addEventListener('click', () => void renderTree())
 
@@ -518,144 +596,21 @@ function fillFilter(select: HTMLSelectElement, values: string[], label: Key, sel
   select.selectedIndex = selected === null ? 0 : options.findIndex((option, i) => i > 0 && option.value === selected)
 }
 
-type SearchFilter = {
-  input: HTMLInputElement
-  list: HTMLUListElement
-  clear: HTMLButtonElement
-  selected: SuggestOption | null
-  options: readonly SuggestOption[]
-  matches: Suggestion[]
-  active: number
-  draft: boolean
-  expanded: boolean
-}
-
 const filterTemplate = byId<HTMLTemplateElement>('search-filter-template')
 const searchFilters = ([
   ['folder', 'field_folder'], ['tag', 'field_tag'], ['status', 'field_status'],
-] as const).map(([kind, labelKey]): SearchFilter => {
-  const wrapper = filterTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement
-  const input = wrapper.querySelector('input')!
-  const list = wrapper.querySelector('ul')!
-  const clear = wrapper.querySelector('button')!
-  input.id = `search-${kind}`
-  input.dataset.i18nPlaceholder = input.dataset.i18nAria = labelKey
-  input.setAttribute('aria-controls', list.id = `${input.id}-suggestions`)
-  filterTemplate.before(wrapper)
-  const filter: SearchFilter = {
-    input, list, clear, selected: null, options: [], matches: [], active: 0, draft: false, expanded: false,
-  }
-  input.addEventListener('input', () => {
-    filter.draft = filter.expanded = true
-    if (updateSuggestions(filter)) queueSearch()
-    else syncSearchView()
-    const root = currentVault()?.path
-    if (root && searchFacetData === null) void refreshSearchFacets()
-  })
-  input.addEventListener('focus', () => {
-    if (!filter.draft) return
-    filter.expanded = true
-    if (updateSuggestions(filter)) queueSearch()
-  })
-  input.addEventListener('blur', () => {
-    if (filter.selected && filter.draft) setFilter(filter, filter.selected)
-    else closeSuggestions(filter)
-  })
-  input.addEventListener('keydown', (event) => {
-    if (event.isComposing || list.hidden) return
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      closeSuggestions(filter)
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      const step = event.key === 'ArrowDown' ? 1 : -1
-      filter.active = (filter.active + step + filter.matches.length) % filter.matches.length
-      markActiveSuggestion(filter)
-      list.children[filter.active].scrollIntoView({ block: 'nearest' })
-    } else if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
-      if (event.key === 'Enter') event.preventDefault()
-      chooseSuggestion(filter, filter.active)
-    }
-  })
-  // Клик по строке не должен сначала вызвать blur и удалить саму строку.
-  list.addEventListener('mousedown', (event) => event.preventDefault())
-  list.addEventListener('click', (event) => {
-    const option = (event.target as HTMLElement).closest<HTMLElement>('[data-index]')
-    if (option) chooseSuggestion(filter, Number(option.dataset.index))
-  })
-  clear.addEventListener('click', () => {
-    input.focus()
-    setFilter(filter, null)
-    queueSearch()
-  })
-  return filter
-})
+] as const).map(([kind, label]) => createSuggestField(filterTemplate, `search-${kind}`, label, () => queueSearch(), () => {
+  syncSearchView()
+  if (searchFacetData === null) void refreshSearchFacets()
+}))
 const [searchFolder, searchTag, searchStatus] = searchFilters
 let searchFacetData: Output<'vault.facets'> | null = null
 let searchTimer = 0
 let treeBeforeSearch = 0
 
-function syncFilter(filter: SearchFilter): void {
-  filter.clear.hidden = filter.input.value === ''
-  filter.input.toggleAttribute('data-active', filter.selected !== null)
-  filter.input.setAttribute('aria-expanded', String(!filter.list.hidden))
-  if (filter.list.hidden) filter.input.removeAttribute('aria-activedescendant')
-}
-
-function closeSuggestions(filter: SearchFilter): void {
-  filter.expanded = false
-  filter.list.hidden = true
-  syncFilter(filter)
-}
-
-function setFilter(filter: SearchFilter, selected: SuggestOption | null): void {
-  filter.selected = selected
-  filter.draft = false
-  filter.input.value = selected?.label ?? ''
-  closeSuggestions(filter)
-}
-
-function chooseSuggestion(filter: SearchFilter, index: number): void {
-  const choice = filter.matches[index]
-  if (!choice) return
-  const changed = filter.selected?.value !== choice.value
-  setFilter(filter, choice)
-  if (changed) queueSearch()
-}
-
-function markActiveSuggestion(filter: SearchFilter): void {
-  for (const [i, row] of Array.from(filter.list.children).entries()) {
-    row.setAttribute('aria-selected', String(i === filter.active))
-  }
-  filter.input.setAttribute('aria-activedescendant', filter.list.children[filter.active].id)
-}
-
-function updateSuggestions(filter: SearchFilter): boolean {
-  if (!filter.draft) return false
-  const previous = filter.selected?.value
-  const { exact, matches } = suggest(filter.options, filter.input.value)
-  filter.selected = exact
-  filter.matches = matches
-  filter.list.hidden = !filter.expanded || !matches.length
-  if (!filter.list.hidden) {
-    const active = matches.findIndex(({ value }) => value === exact?.value)
-    filter.active = Math.max(0, active)
-    filter.list.replaceChildren(...matches.map(({ label, start, end }, i) => {
-      const row = document.createElement('li')
-      const mark = document.createElement('mark')
-      row.id = `${filter.list.id}-${i}`
-      row.dataset.index = String(i)
-      row.setAttribute('role', 'option')
-      row.title = label
-      mark.textContent = label.slice(start, end)
-      row.append(label.slice(0, start), mark, label.slice(end))
-      return row
-    }))
-    markActiveSuggestion(filter)
-  }
-  syncFilter(filter)
-  return previous !== exact?.value
+function highlightSearch(paths: string[] | null): void {
+  searchHighlight = paths === null ? null : new Set(paths)
+  graph.highlight(searchHighlight)
 }
 
 async function refreshSearchFacets(): Promise<void> {
@@ -666,20 +621,19 @@ async function refreshSearchFacets(): Promise<void> {
     const data = await pending
     if (facetRequest?.promise !== pending || currentVault()?.path !== root || searchFacetData === data) return
     searchFacetData = data
-    searchFolder.options = [{ value: '', label: t('root_folder') }, ...data.folders.filter(Boolean).map((value) => ({ value, label: value }))]
-    searchTag.options = data.tags.map((value) => ({ value, label: value }))
-    searchStatus.options = data.statuses.map((value) => ({ value, label: value }))
-    if (searchFolder.selected?.value === '' && !searchFolder.draft) setFilter(searchFolder, searchFolder.options[0])
-    let changed = false
-    for (const filter of searchFilters) if (updateSuggestions(filter)) changed = true
-    if (changed) queueSearch()
+    searchFolder.setOptions([{ value: '', label: t('root_folder') }, ...data.folders.filter(Boolean).map((value) => ({ value, label: value }))])
+    searchTag.setOptions(data.tags.map((value) => ({ value, label: value })))
+    searchStatus.setOptions(data.statuses.map((value) => ({ value, label: value })))
+    if (searchFolder.value === '' && searchFolder.input !== document.activeElement) {
+      searchFolder.set({ value: '', label: t('root_folder') })
+    }
   } catch {
     if (currentVault()?.path === root && tab === 'notes') say(t('facets_failed'))
   }
 }
 
 function syncSearchView(): boolean {
-  const active = Boolean(searchInput.value.trim() || searchFilters.some((filter) => filter.selected !== null))
+  const active = Boolean(searchInput.value.trim() || searchFilters.some((filter) => filter.value !== null))
   searchClear.hidden = !searchInput.value && !searchFilters.some((filter) => filter.input.value)
   if (active && !tree.hidden) treeBeforeSearch = tree.scrollTop
   const restoreScroll = !active && tree.hidden
@@ -694,14 +648,16 @@ function queueSearch(delay = 0): void {
   ++searchToken
   searchResults.replaceChildren()
   searchCount.textContent = ''
-  if (!syncSearchView()) return
+  const active = syncSearchView()
+  highlightSearch(active ? [] : null)
+  if (!active) return
   if (delay) searchTimer = window.setTimeout(() => void runSearch(), delay)
   else void runSearch()
 }
 
 function resetSearch(): void {
   searchInput.value = ''
-  for (const filter of searchFilters) setFilter(filter, null)
+  for (const filter of searchFilters) filter.set(null)
 }
 
 searchInput.addEventListener('input', () => queueSearch(250))
@@ -721,7 +677,7 @@ searchClear.addEventListener('click', () => {
 function searchByTag(tag: string): void {
   resetSearch()
   const value = tag.replace(/^#/, '')
-  setFilter(searchTag, { value, label: value })
+  searchTag.set({ value, label: value })
   showTab('notes')
   queueSearch()
 }
@@ -748,14 +704,18 @@ async function runSearch(): Promise<void> {
   clearTimeout(searchTimer)
   const root = currentVault()?.path
   const query = searchInput.value.trim()
-  const folder = searchFolder.selected?.value ?? null
-  const tag = searchTag.selected?.value ?? null
-  const status = searchStatus.selected?.value ?? null
+  const folder = searchFolder.value
+  const tag = searchTag.value
+  const status = searchStatus.value
   const token = ++searchToken
-  if (!syncSearchView() || !root) return
+  if (!syncSearchView() || !root) {
+    highlightSearch(null)
+    return
+  }
   try {
     const { results } = await request('vault.search', { root, query, folder, tag, status })
     if (token !== searchToken || currentVault()?.path !== root) return
+    highlightSearch(results.map(({ path }) => path))
     const scrollTop = searchResults.scrollTop
     searchCount.textContent = t('search_count', { count: String(results.length) })
     searchResults.replaceChildren(...(results.length
@@ -765,6 +725,7 @@ async function runSearch(): Promise<void> {
     markCurrent()
   } catch {
     if (token !== searchToken || currentVault()?.path !== root) return
+    highlightSearch(null)
     searchCount.textContent = ''
     searchResults.replaceChildren(infoRow(t('search_failed')))
   }
@@ -775,6 +736,7 @@ async function runSearch(): Promise<void> {
 const HEALTH_LABELS = {
   'broken-image': 'health_broken_image',
   'broken-link': 'health_broken_link',
+  'orca-link': 'health_orca_link',
   'wiki-image': 'health_wiki_image',
   orphan: 'health_orphan',
 } satisfies Record<HealthKind, Key>
@@ -806,6 +768,7 @@ async function renderHealth(): Promise<void> {
       details.open = healthResults.querySelector<HTMLDetailsElement>(`[data-kind="${kind}"]`)?.open ?? true
       const summary = document.createElement('summary')
       summary.textContent = `${t(HEALTH_LABELS[kind])} (${rows.length})`
+      if (kind === 'orca-link') summary.title = t('health_orca_link_hint')
       const list = document.createElement('ul')
       list.className = 'tree'
       for (const issue of rows) {
@@ -826,12 +789,6 @@ async function renderHealth(): Promise<void> {
 
 // ── Граф ───────────────────────────────────────────────────────────────────
 
-function groupColor(group: string): string {
-  let hash = 0
-  for (const ch of group) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0
-  return PALETTE[hash % PALETTE.length]
-}
-
 for (const seg of document.querySelectorAll<HTMLButtonElement>('.seg[data-scope]')) {
   seg.addEventListener('click', () => {
     graphScope = seg.dataset.scope === 'global' ? 'global' : 'local'
@@ -842,19 +799,43 @@ for (const control of [graphDepth, graphFolder, graphHubs]) {
   control.addEventListener('change', () => void renderGraph())
 }
 
+function graphState(root: string): GraphTabState {
+  return {
+    root, scope: graphScope, focus: viewing?.entry.path ?? null,
+    depth: graphDepth.value === '2' ? 2 : 1,
+    folder: graphScope === 'global' ? filterValue(graphFolder) : null,
+    hideHubs: graphHubs.checked,
+    highlight: searchHighlight === null ? undefined : Array.from(searchHighlight),
+  }
+}
+
+let openingGraph = false
+graphFull.addEventListener('click', async () => {
+  const root = currentVault()?.path
+  if (!root || openingGraph) return
+  openingGraph = graphFull.disabled = true
+  try {
+    await request('vault.graphTab', graphState(root))
+  } catch (error) {
+    if (currentVault()?.path === root) say(t(errorCode(error) === 'unavailable' ? 'open_need_workspace' : 'graph_tab_failed'))
+  } finally {
+    openingGraph = false
+    graphFull.disabled = !currentVault() || graphScope === 'local' && !viewing
+  }
+})
+
 async function renderGraph(): Promise<void> {
   const token = ++graphToken
   for (const seg of document.querySelectorAll<HTMLButtonElement>('.seg[data-scope]')) {
     seg.setAttribute('aria-checked', String(seg.dataset.scope === graphScope))
   }
   const root = currentVault()?.path
+  graphFull.disabled = openingGraph || !root || graphScope === 'local' && !viewing
   const focus = graphScope === 'local' ? (viewing?.entry.path ?? null) : null
   byId('graph-depth-control').hidden = graphScope !== 'local'
   graphFolder.hidden = graphScope !== 'global'
   if (!root || (graphScope === 'local' && !focus)) {
-    graphSvg.replaceChildren()
-    graphSvg.style.display = 'none'
-    graphReset.disabled = true
+    graph.clear()
     graphHint.textContent = root ? t('graph_pick_note') : ''
     return
   }
@@ -866,200 +847,17 @@ async function renderGraph(): Promise<void> {
     }
     const depth = graphDepth.value === '2' ? 2 : 1
     const folder = focus ? null : filterValue(graphFolder)
-    const hideHubs = graphHubs.checked
-    const data = await request('vault.graph', { root, focus, depth, folder, hideHubs })
+    const input = { root, focus, depth, folder, hideHubs: graphHubs.checked } as const
+    const data = await request('vault.graph', input)
     if (token !== graphToken || tab !== 'graph' || currentVault()?.path !== root) return
-    graphSvg.style.display = ''
-    graphReset.disabled = false
-    drawGraph(root, data, JSON.stringify([root, focus, depth, folder, hideHubs]))
-    const shown = String(data.focus === null ? data.nodes.length : data.nodes.length - 1)
-    graphHint.textContent =
-      data.edges.length === 0
-        ? t('graph_empty')
-        : data.focus === null
-          ? t('graph_global_hint', { shown, total: String(data.total) })
-          : t('graph_local_hint', { shown })
+    graph.draw(data, JSON.stringify(input))
+    graphHint.textContent = describeGraph(data)
   } catch {
     if (token !== graphToken || tab !== 'graph' || currentVault()?.path !== root) return
-    graphSvg.replaceChildren()
-    graphSvg.style.display = 'none'
-    graphReset.disabled = true
+    graph.clear()
     graphHint.textContent = t('graph_failed')
   }
 }
-
-type GraphView = { width: number; height: number; x: number; y: number; zoom: number; key: string }
-let graphView: GraphView | null = null
-let drag: { id: number; x: number; y: number; moved: boolean } | null = null
-let dragged = false
-
-function applyGraphView(view: GraphView): void {
-  graphSvg.setAttribute('viewBox', `${view.x} ${view.y} ${view.width / view.zoom} ${view.height / view.zoom}`)
-}
-
-graphReset.addEventListener('click', () => {
-  if (!graphView) return
-  graphView.x = graphView.y = 0
-  graphView.zoom = 1
-  applyGraphView(graphView)
-})
-
-graphSvg.addEventListener('wheel', (event) => {
-  const view = graphView
-  if (!view || drag) return
-  const rect = graphSvg.getBoundingClientRect()
-  if (!rect.width || !rect.height) return
-  event.preventDefault()
-  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1)
-  const zoom = Math.min(8, Math.max(0.5, view.zoom * Math.exp(-delta / 500)))
-  const shift = 1 / view.zoom - 1 / zoom
-  view.x += ((event.clientX - rect.left) / rect.width) * view.width * shift
-  view.y += ((event.clientY - rect.top) / rect.height) * view.height * shift
-  view.zoom = zoom
-  applyGraphView(view)
-}, { passive: false })
-
-graphSvg.addEventListener('pointerdown', (event) => {
-  if (drag || event.button !== 0) return
-  dragged = false
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
-})
-graphSvg.addEventListener('pointermove', (event) => {
-  if (!drag || event.pointerId !== drag.id || !graphView) return
-  const dx = event.clientX - drag.x
-  const dy = event.clientY - drag.y
-  if (!drag.moved && Math.hypot(dx, dy) < 4) return
-  const rect = graphSvg.getBoundingClientRect()
-  if (!rect.width || !rect.height) return
-  if (!drag.moved) {
-    drag.moved = true
-    graphSvg.setPointerCapture(event.pointerId)
-    graphSvg.classList.add('dragging')
-  }
-  drag.x = event.clientX
-  drag.y = event.clientY
-  graphView.x -= dx * graphView.width / (rect.width * graphView.zoom)
-  graphView.y -= dy * graphView.height / (rect.height * graphView.zoom)
-  applyGraphView(graphView)
-})
-function stopDrag(event: PointerEvent): void {
-  if (drag?.id !== event.pointerId) return
-  dragged = drag.moved
-  drag = null
-  graphSvg.classList.remove('dragging')
-}
-window.addEventListener('pointerup', stopDrag)
-graphSvg.addEventListener('pointercancel', stopDrag)
-graphSvg.addEventListener('lostpointercapture', stopDrag)
-
-function drawGraph(root: string, data: Output<'vault.graph'>, key: string): void {
-  const width = Math.max(200, Math.round(graphSvg.getBoundingClientRect().width) || 300)
-  const height = Math.round(Math.min(560, Math.max(260, width * 0.95)))
-  if (graphView?.key !== key || graphView.width !== width || graphView.height !== height) {
-    graphView = { width, height, x: 0, y: 0, zoom: 1, key }
-  }
-  applyGraphView(graphView)
-  graphSvg.style.height = `${height}px`
-  const pos = layout(data.nodes.length, data.edges, { width, height, focus: data.focus, margin: 20 })
-
-  const neighbors = data.nodes.map(() => new Set<number>())
-  for (const [a, b] of data.edges) {
-    neighbors[a].add(b)
-    neighbors[b].add(a)
-  }
-  const radius = data.nodes.map((n, i) => (i === data.focus ? 7 : 2.5 + Math.min(3.5, Math.sqrt(n.degree) / 2)))
-  const labels = data.nodes.map((n) => (n.name.length > LABEL_MAX ? `${n.name.slice(0, LABEL_MAX - 1)}…` : n.name))
-  // Половина ширины подписи; центр подписи сдвигается внутрь рамки, чтобы текст не обрезался у краёв.
-  const halfWidth = labels.map((text) => (text.length * 6.2) / 2 + 2)
-  const labelX = pos.map((p, i) => Math.min(Math.max(p.x, halfWidth[i]), width - halfWidth[i]))
-  // Постоянные подписи: текущая заметка, затем самые связанные узлы — пока подписи не налезают
-  // друг на друга (кириллица ~6,2 px на символ при шрифте 10 px). Остальные — при наведении.
-  const shown = new Set<number>()
-  const boxes: { x1: number; y1: number; x2: number; y2: number }[] = []
-  const limit = data.nodes.length <= 12 ? data.nodes.length : 8
-  const order = data.nodes
-    .map((_, i) => i)
-    .sort((a, b) => (a === data.focus ? -1 : b === data.focus ? 1 : data.nodes[b].degree - data.nodes[a].degree))
-  for (const i of order) {
-    if (shown.size >= limit) break
-    const y = pos[i].y - radius[i] - 4
-    const box = { x1: labelX[i] - halfWidth[i], y1: y - 12, x2: labelX[i] + halfWidth[i], y2: y + 3 }
-    if (boxes.some((b) => b.x1 < box.x2 && box.x1 < b.x2 && b.y1 < box.y2 && box.y1 < b.y2)) continue
-    boxes.push(box)
-    shown.add(i)
-  }
-
-  const edgeEls = data.edges.map(([a, b]) => {
-    const line = document.createElementNS(NS, 'line')
-    line.setAttribute('x1', pos[a].x.toFixed(1))
-    line.setAttribute('y1', pos[a].y.toFixed(1))
-    line.setAttribute('x2', pos[b].x.toFixed(1))
-    line.setAttribute('y2', pos[b].y.toFixed(1))
-    line.setAttribute('class', 'graph-edge')
-    return line
-  })
-  const nodeEls = data.nodes.map((node, i) => {
-    const g = document.createElementNS(NS, 'g')
-    const show = shown.has(i)
-    g.setAttribute('class', `graph-node${i === data.focus ? ' focus' : ''}${show ? ' show' : ''}`)
-    const r = radius[i]
-    const dot = document.createElementNS(NS, 'circle')
-    dot.setAttribute('cx', pos[i].x.toFixed(1))
-    dot.setAttribute('cy', pos[i].y.toFixed(1))
-    dot.setAttribute('r', r.toFixed(1))
-    dot.setAttribute('fill', i === data.focus ? 'var(--accent)' : groupColor(node.group))
-    const label = document.createElementNS(NS, 'text')
-    label.setAttribute('x', labelX[i].toFixed(1))
-    label.setAttribute('y', (pos[i].y - r - 4).toFixed(1))
-    label.setAttribute('text-anchor', 'middle')
-    label.textContent = labels[i]
-    // Невидимая мишень: по маленькому кружку легко промахнуться.
-    const hit = document.createElementNS(NS, 'circle')
-    hit.setAttribute('cx', pos[i].x.toFixed(1))
-    hit.setAttribute('cy', pos[i].y.toFixed(1))
-    hit.setAttribute('r', Math.max(8, r + 3).toFixed(1))
-    hit.setAttribute('class', 'hit')
-    g.append(hit, dot, label)
-    g.setAttribute('role', 'button')
-    g.setAttribute('tabindex', '0')
-    g.setAttribute('aria-label', node.name)
-    const open = () => void openNote(root, { name: node.name, path: node.path, dir: false })
-    g.addEventListener('click', (event) => { if (event.detail === 0 || (!dragged && !drag?.moved)) open() })
-    g.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault()
-        open()
-      }
-    })
-    // Наведение: узел, его соседи и их связи ярче, остальное приглушено.
-    g.addEventListener('mouseenter', () => {
-      graphSvg.classList.add('hovering')
-      g.classList.add('hi')
-      // Подписи соседей — только если их немного; у хаба они слились бы в кашу.
-      const labelNeighbors = neighbors[i].size <= 15
-      for (const n of neighbors[i]) nodeEls[n].classList.add('hi', ...(labelNeighbors ? ['hi-label'] : []))
-      data.edges.forEach(([a, b], e) => edgeEls[e].classList.toggle('hi', a === i || b === i))
-    })
-    g.addEventListener('mouseleave', () => {
-      graphSvg.classList.remove('hovering')
-      for (const el of nodeEls) el.classList.remove('hi', 'hi-label')
-    })
-    return g
-  })
-  // Узлы с постоянными подписями — последними, чтобы их подписи были поверх других кружков.
-  const layered = [...nodeEls.filter((_, i) => !shown.has(i)), ...nodeEls.filter((_, i) => shown.has(i))]
-  graphSvg.classList.remove('hovering')
-  graphSvg.replaceChildren(...edgeEls, ...layered)
-}
-
-// Ширина панели изменилась — граф раскладываем заново под новый размер.
-let graphWidth = 0
-new ResizeObserver(([entry]) => {
-  const width = Math.round(entry.contentRect.width)
-  if (width === graphWidth) return
-  graphWidth = width
-  if (tab === 'graph') void renderGraph()
-}).observe(browser)
 
 // ── Заметка ────────────────────────────────────────────────────────────────
 
@@ -1083,6 +881,8 @@ async function openNote(root: string, entry: Entry, options: { push?: boolean; h
     if (!sameNote) {
       fillLinks(linksOut, [])
       fillLinks(linksIn, [])
+      mentionsPanel.open = false
+      clearMentions()
     }
     renderNote(viewing, text, sameNote)
     markCurrent()
@@ -1132,6 +932,8 @@ function closeViewer(): void {
   viewing = null
   noteText = ''
   noteDependencies.clear()
+  mentionsPanel.open = false
+  clearMentions()
   history.length = 0
   viewer.hidden = true
   shell.classList.remove('has-note')
@@ -1201,6 +1003,77 @@ async function renderLinks(): Promise<void> {
 function fillLinks(details: HTMLDetailsElement, rows: HTMLLIElement[]): void {
   details.querySelector('.count')!.textContent = String(rows.length)
   details.querySelector('ul')!.replaceChildren(...(rows.length ? rows : [infoRow(t('no_links'))]))
+}
+
+let mentionsToken = 0
+let mentionsLoaded: Opened | null = null
+const mentionsList = mentionsPanel.querySelector('ul')!
+const mentionsCount = mentionsPanel.querySelector('.count')!
+
+function clearMentions(): void {
+  ++mentionsToken
+  mentionsLoaded = null
+  mentionsCount.textContent = ''
+  mentionsList.replaceChildren()
+}
+
+mentionsPanel.addEventListener('toggle', () => {
+  if (mentionsPanel.open && viewing !== mentionsLoaded) void renderMentions()
+})
+
+async function renderMentions(): Promise<void> {
+  const opened = viewing
+  if (!opened || !mentionsPanel.open) return
+  const token = ++mentionsToken
+  try {
+    const { mentions } = await request('vault.mentions', { root: opened.root, path: opened.entry.path })
+    if (viewing !== opened || token !== mentionsToken) return
+    mentionsLoaded = opened
+    mentionsCount.textContent = String(mentions.length)
+    mentionsList.replaceChildren(...(mentions.length ? mentions.map((mention) => mentionRow(opened, mention)) : [infoRow(t('mentions_empty'))]))
+    markCurrent()
+  } catch {
+    if (viewing === opened && token === mentionsToken) {
+      mentionsCount.textContent = ''
+      mentionsList.replaceChildren(infoRow(t('mentions_failed')))
+    }
+  }
+}
+
+function mentionRow(opened: Opened, mention: Mention): HTMLLIElement {
+  const row = noteRow(opened.root, { name: mention.name, path: mention.note, dir: false }, mention.folder, {
+    text: mention.snippet, query: mention.text,
+  })
+  row.classList.add('mention-row')
+  const link = document.createElement('button')
+  link.type = 'button'
+  link.className = 'btn mention-link'
+  link.textContent = t('mention_link')
+  link.addEventListener('click', async () => {
+    if (viewing !== opened) return
+    link.disabled = true
+    try {
+      const { note, line, expected, text } = mention
+      await request('vault.linkMention', { root: opened.root, note, line, expected, text, target: opened.entry.path })
+      if (viewing !== opened) return
+      if (row.isConnected) {
+        row.remove()
+        mentionsCount.textContent = String(mentionsList.childElementCount)
+        if (!mentionsList.childElementCount) mentionsList.append(infoRow(t('mentions_empty')))
+      } else if (mentionsPanel.open) void renderMentions()
+      void renderLinks()
+    } catch (error) {
+      if (viewing !== opened) return
+      if (errorCode(error) === 'conflict') {
+        say(t('mention_conflict'))
+        await renderMentions()
+      } else say(t('mention_failed'))
+    } finally {
+      link.disabled = false
+    }
+  })
+  row.append(link)
+  return row
 }
 
 function renderProperties(props: Properties, open: boolean): void {
@@ -1563,6 +1436,9 @@ orca.plugin.on('vault.changed', ({ root, paths }) => {
     // Не сносим редактируемое поле новой заметки или папки.
     if (!creating) void renderTree()
     if (opened) void renderLinks()
+    if (mentionsPanel.open) void renderMentions()
+    void refreshInbox(root)
+    if (!dailyPopover.hidden) void markCalendarDays()
     if (tab === 'graph') void renderGraph()
     if (tab === 'health') void renderHealth()
     if (tab === 'notes' || !searchResults.hidden) void refreshSearchFacets()
@@ -1687,13 +1563,203 @@ async function saveCapture(): Promise<void> {
   }
 }
 
+// ── Входящие ───────────────────────────────────────────────────────────────
+
+const INBOX_AGENT_KEY = 'inboxAgent'
+const AGENTS: Readonly<Record<AgentKind, string>> = {
+  omp: 'OMP', claude: 'Claude', codex: 'Codex', hermes: 'Hermes', gemini: 'Gemini',
+  opencode: 'OpenCode', cursor: 'Cursor', copilot: 'Copilot',
+}
+const inboxOpen = byId<HTMLButtonElement>('inbox-open')
+const inboxBadge = byId<HTMLSpanElement>('inbox-badge')
+const inboxAgent = byId<HTMLSelectElement>('inbox-agent')
+const inboxList = byId<HTMLUListElement>('inbox-list')
+const inboxProcess = byId<HTMLButtonElement>('inbox-process')
+const inboxFeedback = byId<HTMLParagraphElement>('inbox-feedback')
+let inboxCount: number | null = null
+let inboxRevision = 0
+let inboxToken = 0
+let inboxRunning = false
+
+function isAgentKind(agent: string): agent is AgentKind {
+  return Object.hasOwn(AGENTS, agent)
+}
+
+for (const [id, label] of Object.entries(AGENTS)) {
+  const option = document.createElement('option')
+  option.value = id
+  option.textContent = label
+  inboxAgent.append(option)
+}
+inboxAgent.value = 'omp'
+
+function setInboxCount(count: number | null): void {
+  inboxCount = count
+  // Ноль не показываем — как пункт строки состояния Orca (visible: count > 0).
+  inboxBadge.hidden = !count
+  inboxBadge.textContent = count ? String(count) : ''
+  inboxOpen.setAttribute('aria-label', count === null ? t('inbox') : `${t('inbox')} (${count})`)
+  inboxProcess.disabled = inboxRunning || !count
+}
+
+async function refreshInbox(root: string): Promise<void> {
+  const token = ++inboxToken
+  const revision = inboxRevision
+  try {
+    const { items, count } = await request('vault.inbox', { root })
+    if (token !== inboxToken || currentVault()?.path !== root) return
+    if (revision === inboxRevision) setInboxCount(count)
+    if (!inboxDialog.open) return
+    const rows = items.map(({ path, folder }) => {
+      const row = noteRow(root, noteEntry(path), folder)
+      row.querySelector('button')!.addEventListener('click', () => inboxDialog.close())
+      return row
+    })
+    inboxList.replaceChildren(...(rows.length ? rows : [infoRow(t('inbox_empty'))]))
+  } catch {
+    if (token === inboxToken && currentVault()?.path === root && inboxDialog.open) {
+      inboxList.replaceChildren(infoRow(t('inbox_failed')))
+    }
+  }
+}
+
+orca.plugin.on('vault.inboxCount', ({ root, count }) => {
+  if (currentVault()?.path !== root) return
+  ++inboxRevision
+  setInboxCount(count)
+  if (inboxDialog.open) void refreshInbox(root)
+})
+
+inboxOpen.addEventListener('click', () => {
+  const root = currentVault()?.path
+  if (!root || inboxDialog.open) return
+  inboxFeedback.textContent = ''
+  inboxList.replaceChildren()
+  inboxDialog.showModal()
+  void refreshInbox(root)
+})
+inboxAgent.addEventListener('change', () => {
+  void orca.storage.set(INBOX_AGENT_KEY, inboxAgent.value).catch(() => {
+    if (inboxDialog.open) inboxFeedback.textContent = t('inbox_agent_save_failed')
+  })
+})
+inboxProcess.addEventListener('click', async () => {
+  const root = currentVault()?.path
+  const agent = inboxAgent.value
+  if (!root || !isAgentKind(agent) || inboxRunning || !inboxCount) return
+  inboxRunning = true
+  inboxProcess.disabled = true
+  inboxFeedback.textContent = ''
+  let message: string
+  try {
+    await request('vault.processInbox', { root, agent })
+    message = t('inbox_started')
+  } catch (error) {
+    message = t(errorCode(error) === 'unavailable' ? 'open_need_workspace' : 'inbox_process_failed')
+  } finally {
+    inboxRunning = false
+    inboxProcess.disabled = !inboxCount
+  }
+  if (currentVault()?.path !== root) return
+  if (inboxDialog.open) inboxFeedback.textContent = message
+  else say(message)
+})
+
+// ── Календарь ──────────────────────────────────────────────────────────────
+
 const dailyOpen = byId<HTMLButtonElement>('daily-open')
-dailyOpen.addEventListener('click', async () => {
+const dailyPopover = byId<HTMLElement>('daily-popover')
+const dailyDays = byId<HTMLDivElement>('daily-days')
+const dailyFeedback = byId<HTMLParagraphElement>('daily-feedback')
+let calendarMonth = new Date()
+let calendarToken = 0
+let dailyPending = false
+
+function localDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function renderCalendar(): void {
+  const locale = document.documentElement.lang
+  const first = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1, 12)
+  const count = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+  const offset = (first.getDay() + 6) % 7
+  const today = localDay(new Date())
+  const dayLabel = new Intl.DateTimeFormat(locale, { dateStyle: 'long' })
+  const dayNumber = new Intl.NumberFormat(locale)
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short' })
+
+  byId('daily-month').textContent = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long' }).format(first)
+  byId('daily-weekdays').replaceChildren(...Array.from({ length: 7 }, (_, i) => {
+    const label = document.createElement('span')
+    label.textContent = weekday.format(new Date(2024, 0, 1 + i, 12))
+    return label
+  }))
+  dailyDays.replaceChildren(...Array.from({ length: offset }, () => document.createElement('span')),
+    ...Array.from({ length: count }, (_, i) => {
+      const date = new Date(first.getFullYear(), first.getMonth(), i + 1, 12)
+      const day = localDay(date)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.dataset.date = day
+      button.textContent = dayNumber.format(i + 1)
+      button.setAttribute('aria-label', dayLabel.format(date))
+      button.title = dayLabel.format(date)
+      if (day === today) button.setAttribute('aria-current', 'date')
+      button.addEventListener('click', () => void openDaily(day))
+      return button
+    }))
+  dailyFeedback.textContent = ''
+  void markCalendarDays()
+}
+
+async function markCalendarDays(): Promise<void> {
   const root = currentVault()?.path
   if (!root) return
-  dailyOpen.disabled = true
-  const today = new Date()
-  const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const token = ++calendarToken
+  const month = localDay(calendarMonth).slice(0, 7)
+  try {
+    const { days } = await request('vault.dailyMonth', { root, month })
+    if (token !== calendarToken || dailyPopover.hidden || currentVault()?.path !== root) return
+    const existing = new Set(days)
+    for (const button of dailyDays.querySelectorAll<HTMLButtonElement>('button')) {
+      const hasNote = existing.has(button.dataset.date!)
+      button.toggleAttribute('data-has-note', hasNote)
+      button.setAttribute('aria-label', hasNote ? t('day_has_note', { date: button.title }) : button.title)
+    }
+    dailyFeedback.textContent = ''
+  } catch {
+    if (token === calendarToken && !dailyPopover.hidden && currentVault()?.path === root) dailyFeedback.textContent = t('daily_month_failed')
+  }
+}
+
+keepPopover(dailyPopover, dailyOpen)
+dailyOpen.addEventListener('click', () => {
+  if (!dailyPopover.hidden) {
+    closePopover(dailyPopover, dailyOpen)
+    return
+  }
+  calendarMonth = new Date()
+  renderCalendar()
+  placePopover(dailyPopover, dailyOpen)
+  dailyDays.querySelector<HTMLElement>('[aria-current="date"]')?.focus()
+})
+
+for (const [id, step] of [['daily-prev', -1], ['daily-next', 1]] as const) {
+  byId(id).addEventListener('click', () => {
+    calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + step, 1, 12)
+    renderCalendar()
+    placePopover(dailyPopover, dailyOpen)
+  })
+}
+byId('daily-today').addEventListener('click', () => void openDaily(localDay(new Date())))
+
+async function openDaily(date: string): Promise<void> {
+  const root = currentVault()?.path
+  if (!root || dailyPending) return
+  dailyPending = true
+  closePopover(dailyPopover, dailyOpen)
+  dailyOpen.focus()
   try {
     const { path, created } = await request('vault.daily', { root, date })
     if (currentVault()?.path !== root) return
@@ -1702,9 +1768,9 @@ dailyOpen.addEventListener('click', async () => {
   } catch {
     if (currentVault()?.path === root) say(t('daily_failed'))
   } finally {
-    dailyOpen.disabled = !currentVault()
+    dailyPending = false
   }
-})
+}
 
 async function openCreatedNote(root: string, path: string): Promise<void> {
   facetRequest = null
@@ -1898,32 +1964,39 @@ document.addEventListener('keydown', (event) => {
   } else if (event.key === 'Escape') {
     menu.hidden = true
     help.hidden = true
+    if (!dailyPopover.hidden) {
+      closePopover(dailyPopover, dailyOpen)
+      dailyOpen.focus()
+    }
+    if (!templatesMenu.hidden) {
+      closePopover(templatesMenu, newNote)
+      newNote.focus()
+    }
     confirmBox.hidden = true
   }
 })
 
-function applyLocale(): void {
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) el.textContent = t(el.dataset.i18n as Key)
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle as Key)
-  for (const el of document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) el.placeholder = t(el.dataset.i18nPlaceholder as Key)
-  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria as Key))
-}
 
 // После смены языка заново рисуем всё, где есть текст.
 function refreshText(): void {
   applyLocale()
+  setInboxCount(inboxCount)
+  if (!dailyPopover.hidden) renderCalendar()
   searchFacetData = null
   say('')
   render()
   if (viewing) {
     renderNote(viewing, noteText, true)
     void renderLinks()
+    if (mentionsPanel.open) void renderMentions()
   }
 }
 
 void (async () => {
   const lang = await orca.storage.get(LANG_KEY)
   if (typeof lang === 'string') setLang(lang)
+  const agent = await orca.storage.get(INBOX_AGENT_KEY).catch(() => undefined)
+  if (typeof agent === 'string' && isAgentKind(agent)) inboxAgent.value = agent
   const saved = (await orca.storage.get(STATE_KEY)) as VaultState | null
   if (saved) state = saved
   applyLocale()

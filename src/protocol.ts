@@ -8,7 +8,11 @@ export type NoteHit = { name: string; path: string; folder: string }
 /** Найдено в поиске: snippet — строка вокруг совпадения (≤160 символов) или null при совпадении в имени. */
 export type SearchHit = NoteHit & { snippet: string | null }
 
-export type HealthKind = 'broken-image' | 'broken-link' | 'wiki-image' | 'orphan'
+/**
+ * orca-link — [[…]]-ссылка, которую плагин находит, а редактор Orca нет: путь с «/», которого нет от корня
+ * базы (Orca не ищет по суффиксу), или имя без пути, совпадающее у нескольких заметок (Orca: ambiguous).
+ */
+export type HealthKind = 'broken-image' | 'broken-link' | 'wiki-image' | 'orphan' | 'orca-link'
 /** line — номер строки с 1 (0 для orphan), target — текст ссылки как в заметке. */
 export type HealthIssue = { kind: HealthKind; note: string; line: number; target: string }
 
@@ -66,6 +70,43 @@ export type Requests = {
   'vault.toggleTask': { input: { root: string; path: string; line: number; expected: string; checked: boolean }; output: { ok: true } }
   /** Встраивание ![[Заметка]] / ![[Заметка#Раздел]]: текст заметки или только раздела (до следующего заголовка того же или высшего уровня). */
   'vault.embed': { input: { root: string; from: string; target: string }; output: { path: string | null; name: string; text: string } }
+
+  // ── 0.10.0 ──
+  /**
+   * Граф во вкладке Orca: воркер пишет настройки в `<root>/.orca-obsidian.orcagraph` (JSON GraphTabState,
+   * один файл на хранилище), один раз добавляет его имя в `<root>/.gitignore` и открывает файл
+   * в редакторе Orca (как vault.openInOrca: workspace.open + editor.open, путь относительно workspace).
+   * Файл открывает custom editor плагина (`.orcagraph`). unavailable — нет workspace с базой.
+   */
+  'vault.graphTab': { input: GraphTabState; output: { ok: true } }
+  /** Необработанные во «Входящих»: заметки `Входящие/*.md` (без подпапок, кроме `_…`) со `status: необработано`, новые первыми. */
+  'vault.inbox': { input: { root: string }; output: { items: NoteHit[]; count: number } }
+  /**
+   * Запускает агента (`agent.launch`) в workspace базы с промптом разобрать «Входящие» по
+   * `_Гайд_ведения_базы_для_агента.md` (не больше 10 заметок за проход). unavailable — нет workspace.
+   */
+  'vault.processInbox': { input: { root: string; agent: AgentKind }; output: { terminalId: string } }
+  /**
+   * Упоминания имени заметки path текстом (без ссылки) в других заметках: целое слово/фраза без учёта
+   * регистра и ё/е, вне кода, frontmatter и уже существующих [[…]]/[](…). Имена короче 4 символов не ищутся. До 50.
+   */
+  'vault.mentions': { input: { root: string; path: string }; output: { mentions: Mention[] } }
+  /**
+   * Делает упоминание ссылкой: в заметке note строка line (с 1) должна совпадать с expected (иначе conflict),
+   * первое вхождение text в ней (вне кода и ссылок) заменяется на `[[<target без .md, путь от корня>|text]]`
+   * (`\|` в строке таблицы).
+   */
+  'vault.linkMention': { input: { root: string; note: string; line: number; expected: string; text: string; target: string }; output: { ok: true } }
+  /** Шаблоны: заметки, чьё имя начинается с «_Шаблон» или «Шаблон», и все .md в папках «Шаблоны»/«Templates». */
+  'vault.templates': { input: { root: string }; output: { templates: NoteHit[] } }
+  /**
+   * Новая заметка из шаблона в папке dir (rel, '' — корень) с именем name (.md добавляется).
+   * В тексте шаблона подставляются {{title}}, {{date}} (YYYY-MM-DD), {{date:FORMAT}} (YYYY, MM, DD, HH, mm), {{time}}.
+   * conflict — файл существует.
+   */
+  'vault.createFromTemplate': { input: { root: string; dir: string; name: string; template: string }; output: { path: string } }
+  /** Дни месяца (YYYY-MM) с дневником `Ежедневник/YYYY-MM-DD.md`, по возрастанию. */
+  'vault.dailyMonth': { input: { root: string; month: string }; output: { days: string[] } }
 }
 
 /** События воркер → панели. */
@@ -73,6 +114,22 @@ export type Events = {
   /** Файлы хранилища изменились на диске (debounce ~300 мс). paths — абсолютные пути .md и картинок. */
   'vault.changed': { root: string; paths: string[] }
   'picker.opened': Record<string, never>
+  /** Число необработанных во «Входящих» изменилось (воркер шлёт после пересборки индекса). */
+  'vault.inboxCount': { root: string; count: number }
+}
+
+export type AgentKind = 'claude' | 'codex' | 'omp' | 'hermes' | 'gemini' | 'opencode' | 'cursor' | 'copilot'
+export type Mention = { note: string; name: string; folder: string; line: number; expected: string; text: string; snippet: string }
+/** Настройки вкладки графа = содержимое `.orca-obsidian.orcagraph`. */
+export type GraphTabState = {
+  root: string
+  scope: 'local' | 'global'
+  focus?: string | null
+  depth?: 1 | 2
+  folder?: string | null
+  hideHubs?: boolean
+  /** Пути заметок для подсветки (результаты поиска в панели). */
+  highlight?: string[]
 }
 
 export type RequestName = keyof Requests

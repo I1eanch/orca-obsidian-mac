@@ -10,7 +10,7 @@ const INLINE_TAG = /(?:^|[\s([{])#([\p{L}\p{N}_/-]+)/gu
 const SORT = new Intl.Collator().compare
 const key = (value: string): string => value.normalize('NFC').toLowerCase()
 
-function toHit(file: NoteFile): NoteHit {
+export function noteHit(file: NoteFile): NoteHit {
   const slash = file.rel.lastIndexOf('/')
   return { name: noteName(file.rel), path: file.path, folder: slash < 0 ? '' : file.rel.slice(0, slash) }
 }
@@ -78,7 +78,11 @@ function metadata(file: NoteFile): Meta {
   return meta
 }
 
-function snippet(body: string, at: number, length: number): string {
+export function noteStatus(file: NoteFile): string {
+  return metadata(file).status
+}
+
+export function snippet(body: string, at: number, length: number): string {
   const start = at === 0 ? 0 : body.lastIndexOf('\n', at - 1) + 1
   const newline = body.indexOf('\n', at)
   const end = newline < 0 ? body.length : newline
@@ -104,7 +108,7 @@ export function searchNotes(files: NoteFile[], input: Input<'vault.search'>): Se
       if (tag && !meta.tags.has(tag) || status && key(meta.status) !== status) continue
     }
     if (!query || noteName(file.rel).toLowerCase().includes(query)) {
-      byName.push({ ...toHit(file), snippet: null })
+      byName.push({ ...noteHit(file), snippet: null })
       if (byName.length === SEARCH_LIMIT) break
     } else if (byText.length < SEARCH_LIMIT) {
       const body = file.text.slice(frontmatter(file.text)?.end ?? 0)
@@ -122,7 +126,7 @@ export function searchNotes(files: NoteFile[], input: Input<'vault.search'>): Se
           folded = next
         }
       }
-      byText.push({ ...toHit(file), snippet: snippet(body, sourceAt, query.length) })
+      byText.push({ ...noteHit(file), snippet: snippet(body, sourceAt, query.length) })
     }
   }
   byName.push(...byText.slice(0, SEARCH_LIMIT - byName.length))
@@ -177,5 +181,5 @@ export function switchNotes(files: NoteFile[], rawQuery: string): NoteHit[] {
     if (score > -Infinity) names.push({ file, name, score: score - name.length / 4 })
   }
   names.sort((a, b) => b.score - a.score || SORT(a.name, b.name) || SORT(a.file.rel, b.file.rel))
-  return names.slice(0, SWITCHER_LIMIT).map(({ file }) => toHit(file))
+  return names.slice(0, SWITCHER_LIMIT).map(({ file }) => noteHit(file))
 }

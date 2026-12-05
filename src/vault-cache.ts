@@ -2,9 +2,10 @@ import { readdirSync, readFileSync, realpathSync, watch, type FSWatcher, type St
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { buildIndex, type LinkIndex, type NoteFile } from './links.ts'
 import { IMAGE_EXT } from './markdown.ts'
-import type { Events } from './protocol.ts'
+import type { Events, NoteHit, Output } from './protocol.ts'
 import { ignoredName, isInside } from './tree.ts'
 import { entryStat, hidden, NOTE_EXT, pathKey, relativePath } from './vault-files.ts'
+import { collectInbox } from './vault-collections.ts'
 
 const DEBOUNCE_MS = 300
 const MAX_DEBOUNCE_MS = 2_000
@@ -25,6 +26,7 @@ export class VaultCache {
   readonly root: string
   readonly #realRoot: string
   readonly #post: (payload: Events['vault.changed']) => void
+  readonly #postInbox: (count: number) => void
   readonly #files = new Map<string, File>()
   readonly #folders = new Map<string, string>()
   readonly #pending = new Set<string>()
@@ -32,6 +34,7 @@ export class VaultCache {
   #rescan = false
   #folderChanged = false
   #index?: LinkIndex
+  #inbox?: NoteHit[]
   #images?: Map<string, string>
   #timer?: NodeJS.Timeout
   #maxTimer?: NodeJS.Timeout
@@ -39,10 +42,11 @@ export class VaultCache {
   #scanned = false
   #scannedAt = 0
 
-  constructor(root: string, post: (payload: Events['vault.changed']) => void) {
+  constructor(root: string, post: (payload: Events['vault.changed']) => void, postInbox: (count: number) => void) {
     this.root = root
     this.#realRoot = realpathSync.native(root)
     this.#post = post
+    this.#postInbox = postInbox
     try {
       this.#watcher = watch(root, { recursive: true, persistent: false }, (_event, filename) => {
         if (filename === null) {
@@ -67,7 +71,16 @@ export class VaultCache {
     if (this.#index) return this.#index
     const notes: NoteFile[] = []
     for (const { note } of this.#files.values()) if (note) notes.push(note)
-    return this.#index = buildIndex(notes)
+    this.#index = buildIndex(notes)
+    const previous = this.#inbox?.length
+    this.#inbox = collectInbox(this.#files.values())
+    if (this.#inbox.length !== previous) this.#postInbox(this.#inbox.length)
+    return this.#index
+  }
+
+  get inbox(): Output<'vault.inbox'> {
+    void this.index
+    return { items: this.#inbox!, count: this.#inbox!.length }
   }
 
   syncIndex(): LinkIndex {
@@ -114,6 +127,7 @@ export class VaultCache {
       if (NOTE_EXT.test(path) || IMAGE_EXT.test(path)) this.#changed.add(path)
       else this.#folderChanged = true
     }
+    void this.index
     this.#schedule()
   }
 
@@ -159,6 +173,7 @@ export class VaultCache {
       }
     }
     this.#pending.clear()
+    if (this.#scanned && !this.#index) void this.index
     if (!this.#changed.size && !this.#folderChanged) return
     const paths = [...this.#changed]
     this.#changed.clear()

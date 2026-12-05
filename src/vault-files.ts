@@ -87,3 +87,17 @@ export function replaceNote(path: string, text: string, mode: number) {
     stage.close()
   }
 }
+
+export function expectedLine(text: string, line: number, expected: string): number {
+  if (!Number.isSafeInteger(line) || line < 1) throw vaultError('invalid_params', 'invalid line number')
+  let start = 0
+  for (let n = 1; n < line; n++) {
+    const next = text.indexOf('\n', start)
+    if (next < 0) throw vaultError('conflict', 'line changed')
+    start = next + 1
+  }
+  const next = text.indexOf('\n', start)
+  const end = next < 0 ? text.length : next - Number(text[next - 1] === '\r')
+  if (text.slice(start, end) !== expected) throw vaultError('conflict', 'line changed')
+  return start
+}

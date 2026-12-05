@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "obsidian-for-orca",
   "name": "Obsidian for Orca",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Browse and read your Obsidian vaults from the Orca sidebar.",
   "license": "MIT",
   "repository": "https://github.com/I1eanch/orca-obsidian-mac",
@@ -22,6 +22,22 @@
         "title": "Obsidian",
         "entry": "panel/index.html"
       }
+    ],
+    "customEditors": [
+      {
+        "id": "graph",
+        "title": "Граф заметок",
+        "extensions": [".orcagraph"],
+        "entry": "panel/graph.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "inbox",
+        "text": "",
+        "icon": "flag",
+        "tooltip": "Необработанные во «Входящих»"
+      }
     ]
   },
   "capabilities": [
@@ -33,6 +49,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:launch"
     }
   ],
   "icon": "docs/store/icon.png",

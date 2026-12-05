@@ -8,11 +8,23 @@ import type { HealthIssue, Output } from './protocol.ts'
 import { isInside } from './tree.ts'
 import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
 
+const orcaKey = (value: string): string => value.normalize('NFC').trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').toLowerCase()
+
 export function vaultHealth(root: string, index: LinkIndex): Output<'vault.health'> {
   const { orphanIgnore, linkIgnoreFiles, linkIgnoreFrontmatter } = readHealthSettings(root)
   const issues: HealthIssue[] = []
   const existing = new Map<string, boolean>()
   const byPath = new Map(index.files.map(({ path }, i) => [pathKey(path), i]))
+  const orcaPaths = new Set<string>()
+  const orcaNames = new Map<string, boolean>()
+  for (const { rel } of index.files) {
+    const path = orcaKey(rel)
+    const stem = path.replace(NOTE_EXT, '')
+    orcaPaths.add(path)
+    orcaPaths.add(stem)
+    const name = stem.slice(stem.lastIndexOf('/') + 1)
+    orcaNames.set(name, !orcaNames.has(name))
+  }
   const rootBase = join(root, '_')
   function hasFile(path: string): boolean {
     const key = pathKey(path)
@@ -44,9 +56,14 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
         while (ignoredAt < ignored.length && link.at >= ignored[ignoredAt][1]) ignoredAt++
         if (ignoredAt < ignored.length && link.at >= ignored[ignoredAt][0]) continue
         if (link.image && (IMAGE_EXT.test(target) || /\.(heic|heif|ico|tiff?)$/i.test(target))) kind = 'wiki-image'
-        else if (!ignoreBroken && !template && target && !ATTACHMENT.test(target) &&
-          resolveTarget(index, target) === undefined) kind = 'broken-link'
-        target = link.raw
+        else if (!ignoreBroken && !template && target && !ATTACHMENT.test(target)) {
+          if (resolveTarget(index, target) === undefined) kind = 'broken-link'
+          else if (!link.image) {
+            const key = orcaKey(target)
+            if (!orcaPaths.has(key) && (key.includes('/') || !orcaNames.get(key.replace(NOTE_EXT, '')))) kind = 'orca-link'
+          }
+        }
+        target = kind === 'orca-link' ? link.raw.split(/\\?\|/, 1)[0] : link.raw
       } else {
         if (link.image ? ignoreBroken : template) continue
         const resolved = relativeTarget(path, target)

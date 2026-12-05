@@ -6,11 +6,14 @@ import { Window } from 'happy-dom'
 import type { Events, Input, NoteHit, Output, RequestName } from '../src/protocol.ts'
 
 const ROOT = '/vault'
+const OTHER_ROOT = '/other-vault'
 const PROJECTS = `${ROOT}/Проекты`
 const ALPHA = `${PROJECTS}/Альфа.md`
 const PLAN = `${ROOT}/План.md`
 const PROJECT_PLAN = `${PROJECTS}/Проектный план.md`
 const INBOX = `${ROOT}/Входящие`
+const INBOX_ITEM = `${INBOX}/Разобрать.md`
+const TEMPLATE = `${ROOT}/Шаблоны/План проекта.md`
 const projectText = [
   '---', 'tags: [work, planning]', 'status: active', 'date: 2026-04-01', 'owner: Maria', '---',
   '# Альфа', '  - [ ] проверить  ', '## Сроки', 'текст <img src=x> СРОКИ ТОЧНО',
@@ -25,7 +28,13 @@ async function until(predicate: () => unknown, context: string): Promise<void> {
 }
 
 const asHit = (path: string): NoteHit => ({ name: path.slice(path.lastIndexOf('/') + 1, -3), path, folder: path.slice(ROOT.length + 1, path.lastIndexOf('/')) })
-type Handlers = { [K in RequestName]?: (input: Input<K>) => Output<K> }
+type Handlers = { [K in RequestName]?: (input: Input<K>) => Output<K> | Promise<Output<K>> }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((complete) => { resolve = complete })
+  return { promise, resolve }
+}
 
 test('панель открывает и редактирует заметки, ищет, перемещает и обновляется по событию', async (t) => {
   const window = new Window({ settings: { enableJavaScriptEvaluation: false, disableCSSFileLoading: true } })
@@ -78,12 +87,23 @@ test('панель открывает и редактирует заметки, 
   let scrolledTo = ''
   window.HTMLElement.prototype.scrollIntoView = function () { scrolledTo = this.id }
 
-  const notes = new Map([[ALPHA, projectText], [PLAN, `# План\n${planExcerpt}`], [PROJECT_PLAN, '# Проектный план\nРабота.']])
-  const folders = new Set([PROJECTS])
+  const notes = new Map([[ALPHA, projectText], [PLAN, `# План\n${planExcerpt}`], [PROJECT_PLAN, '# Проектный план\nРабота.'], [INBOX_ITEM, '# Разобрать']])
+  const folders = new Set([PROJECTS, INBOX])
   const taskInputs: Input<'vault.toggleTask'>[] = []
   const searchInputs: Input<'vault.search'>[] = []
   const graphInputs: Input<'vault.graph'>[] = []
   const moveInputs: Input<'vault.move'>[] = []
+  const fullscreenInputs: Input<'vault.graphTab'>[] = []
+  const agentInputs: Input<'vault.processInbox'>[] = []
+  const mentionInputs: Input<'vault.linkMention'>[] = []
+  const templateInputs: Input<'vault.createFromTemplate'>[] = []
+  const dailyInputs: Input<'vault.daily'>[] = []
+  let inboxCount = 1
+  let inboxResponse: Promise<Output<'vault.inbox'>> | null = null
+  let mentionResponse: Promise<Output<'vault.mentions'>> | null = null
+  let mentionCalls = 0
+  let mentionLinked = false
+  let mentionLine = 'Альфа важна для проекта'
   let healthIssue = 'Фото.png'
   const read = (path: string) => {
     const text = notes.get(path)
@@ -94,7 +114,11 @@ test('панель открывает и редактирует заметки, 
     'vault.list': ({ dir = ROOT }) => [...folders, ...notes.keys()].filter((path) => path.slice(0, path.lastIndexOf('/')) === dir)
       .map((path) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), dir: folders.has(path) })),
     'vault.read': ({ path }) => ({ text: read(path) }),
-    'vault.links': ({ path }) => ({ outgoing: [], backlinks: [], missing: path === PROJECT_PLAN && read(path).includes('live') ? ['New link'] : [] }),
+    'vault.links': ({ path }) => ({
+      outgoing: [],
+      backlinks: path === ALPHA && mentionLinked ? [{ name: 'Проектный план.md', path: PROJECT_PLAN, dir: false }] : [],
+      missing: path === PROJECT_PLAN && read(path).includes('live') ? ['New link'] : [],
+    }),
     'vault.facets': () => ({
       topFolders: ['Проекты'], folders: ['Проекты'],
       tags: notes.has(`${PROJECTS}/Новая.md`) ? ['work', 'planning', 'scanning'] : ['work', 'planning'],
@@ -125,7 +149,14 @@ test('панель открывает и редактирует заметки, 
     'vault.embed': ({ target }) => target === 'План#Все сроки'
       ? { path: PLAN, name: 'План', text: read(PLAN).slice('# План\n'.length) }
       : { path: ALPHA, name: 'Альфа', text: read(ALPHA) },
-    'vault.health': () => ({ issues: [{ kind: 'broken-image', note: ALPHA, target: healthIssue, line: 4 }], notes: notes.size }),
+    'vault.health': () => ({
+      issues: [
+        { kind: 'orca-link', note: ALPHA, target: 'План', line: 12 },
+        { kind: 'broken-image', note: ALPHA, target: healthIssue, line: 4 },
+        { kind: 'broken-link', note: ALPHA, target: 'Потеряна', line: 14 },
+      ],
+      notes: notes.size,
+    }),
     'vault.graph': (input) => {
       graphInputs.push(input)
       return {
@@ -133,6 +164,51 @@ test('панель открывает и редактирует заметки, 
         edges: [[0, 1]], focus: input.focus ? 0 : null, total: notes.size,
       }
     },
+    'vault.graphTab': (input) => {
+      fullscreenInputs.push(input)
+      return { ok: true }
+    },
+    'vault.inbox': ({ root }) => {
+      if (root === OTHER_ROOT) return {
+        items: [{ name: 'Другая запись', path: `${OTHER_ROOT}/Входящие/Другая запись.md`, folder: 'Входящие' }],
+        count: 2,
+      }
+      if (inboxResponse) {
+        const pending = inboxResponse
+        inboxResponse = null
+        return pending
+      }
+      return { items: inboxCount ? [asHit(INBOX_ITEM)] : [], count: inboxCount }
+    },
+    'vault.processInbox': (input) => {
+      agentInputs.push(input)
+      return { terminalId: 'test-terminal' }
+    },
+    'vault.mentions': ({ path }) => {
+      mentionCalls++
+      if (mentionResponse && path === PLAN) {
+        const pending = mentionResponse
+        mentionResponse = null
+        return pending
+      }
+      return { mentions: path === ALPHA && !mentionLinked
+        ? [{ note: PROJECT_PLAN, name: 'Проектный план', folder: 'Проекты', line: 4, expected: mentionLine, text: 'Альфа', snippet: mentionLine }]
+        : [] }
+    },
+    'vault.linkMention': (input) => {
+      mentionInputs.push(input)
+      if (input.expected !== mentionLine) throw { code: 'conflict' }
+      mentionLinked = true
+      return { ok: true }
+    },
+    'vault.templates': () => ({ templates: [asHit(TEMPLATE)] }),
+    'vault.createFromTemplate': (input) => {
+      templateInputs.push(input)
+      const path = `${ROOT}/${input.dir}/${input.name}.md`
+      notes.set(path, '# Копия шаблона')
+      return { path }
+    },
+    'vault.dailyMonth': ({ month }) => ({ days: [`${month}-03`] }),
     'vault.capture': ({ title, text }) => {
       assert.equal(title, 'Мысль')
       const path = `${INBOX}/Мысль.md`
@@ -140,13 +216,11 @@ test('панель открывает и редактирует заметки, 
       notes.set(path, text)
       return { path }
     },
-    'vault.daily': ({ date }) => {
-      const now = new Date()
-      const localDate = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
-      assert.equal(date, localDate)
-      const path = `${ROOT}/Сегодня.md`
-      notes.set(path, `# ${date}`)
-      return { path, created: true }
+    'vault.daily': (input) => {
+      dailyInputs.push(input)
+      const path = `${ROOT}/${input.date}.md`
+      notes.set(path, `# ${input.date}`)
+      return { path, created: !input.date.endsWith('-03') }
     },
     'vault.move': (input) => {
       moveInputs.push(input)
@@ -158,8 +232,10 @@ test('панель открывает и редактирует заметки, 
       return { path, rewritten: 2 }
     },
   }
-  const events = new Map<keyof Events, (payload: Events['vault.changed']) => void>()
-  const storage = new Map<string, unknown>([['lang', 'en'], ['vaultState', { current: ROOT, vaults: [{ path: ROOT, name: 'Test vault' }] }]])
+  const events = new Map<keyof Events, (payload: Events[keyof Events]) => void>()
+  const storage = new Map<string, unknown>([['lang', 'en'], ['vaultState', {
+    current: ROOT, vaults: [{ path: ROOT, name: 'Test vault' }, { path: OTHER_ROOT, name: 'Other vault' }],
+  }]])
   Object.assign(window, { orca: {
     storage: {
       async get(name: string) { return storage.get(name) },
@@ -167,12 +243,14 @@ test('панель открывает и редактирует заметки, 
     },
     plugin: {
       async request<K extends RequestName>(name: K, input: Input<K>): Promise<Output<K>> {
-        const handler = handlers[name] as ((input: Input<K>) => Output<K>) | undefined
+        const handler = handlers[name] as ((input: Input<K>) => Output<K> | Promise<Output<K>>) | undefined
         assert.ok(handler, `unexpected request: ${name}`)
-        if ('root' in input) assert.equal(input.root, ROOT)
+        if ('root' in input) assert.ok(input.root === ROOT || input.root === OTHER_ROOT)
         return handler(input)
       },
-      on(name: keyof Events, callback: (payload: Events['vault.changed']) => void) { events.set(name, callback) },
+      on<K extends keyof Events>(name: K, callback: (payload: Events[K]) => void) {
+        events.set(name, (payload) => callback(payload as Events[K]))
+      },
     },
   } })
 
@@ -214,6 +292,18 @@ test('панель открывает и редактирует заметки, 
   assert.equal(scrolledTo, 'heading-всесроки')
   click('#viewer-back')
   await current('Альфа')
+  assert.equal(mentionCalls, 0, 'свёрнутый список не запрашивает упоминания')
+  click('#mentions summary')
+  await until(() => content('#mentions mark') === 'Альфа', 'упоминание подсвечено')
+  assert.equal(content('#mentions .count'), '1')
+  mentionLine = 'Альфа изменена на диске'
+  click('#mentions .mention-link')
+  await until(() => content('#mentions .result-snippet') === mentionLine, 'конфликт перечитывает упоминания')
+  assert.match(content('#status')!, /The note changed/)
+  click('#mentions .mention-link')
+  await until(() => content('#mentions .count') === '0', 'превращённое в ссылку упоминание убрано')
+  assert.deepEqual(mentionInputs.at(-1), { root: ROOT, note: PROJECT_PLAN, line: 4, expected: mentionLine, text: 'Альфа', target: ALPHA })
+  await until(() => content('#links-in')?.includes('Проектный план'), 'обратные ссылки обновлены')
 
   assert.deepEqual(Array.from(document.querySelectorAll('.seg[data-tab]'), (tab) => tab.textContent), ['Notes', 'Graph', 'Problems'])
   click('[data-tab="graph"]')
@@ -230,6 +320,13 @@ test('панель открывает и редактирует заметки, 
   assert.equal(tree.hidden, true)
   assert.equal(element('#notes-toolbar').hidden, true)
   assert.equal(content('#search-count'), 'Results shown: 1')
+
+  click('[data-tab="graph"]')
+  await until(() => document.querySelector('.graph-node.matched[aria-label="Альфа"]'), 'результат поиска выделен на графе')
+  assert.ok(document.querySelector('.graph-node.dimmed[aria-label="План"]'))
+  click('#graph-full')
+  assert.deepEqual(fullscreenInputs[0], { root: ROOT, scope: 'local', focus: ALPHA, depth: 1, folder: null, hideHubs: true, highlight: [ALPHA] })
+  click('[data-tab="notes"]')
 
   const folderFilter = type('#search-folder', 'ект')
   assert.equal(content('#search-folder-suggestions mark'), 'ект')
@@ -315,6 +412,9 @@ test('панель открывает и редактирует заметки, 
   click('[data-tab="health"]')
   await until(() => content('#health-results')?.includes('Фото.png'), 'проверка показала проблему')
   assert.match(content('#health-results')!, /Missing images \(1\).*Альфа.*Фото\.png.*Line 4/s)
+  const problemGroups = Array.from(document.querySelectorAll('#health-results summary'))
+  assert.deepEqual(problemGroups.map((summary) => summary.textContent), ['Missing images (1)', 'Broken links (1)', 'Links Orca cannot open (1)'])
+  assert.equal(problemGroups[2].getAttribute('title'), 'Use the full path from the vault root: [[Folder/Subfolder/Note|label]]')
   healthIssue = 'Новый файл.svg'
   click('#health-refresh')
   await until(() => content('#health-results')?.includes(healthIssue), 'перепроверка обновила проблему')
@@ -354,6 +454,11 @@ test('панель открывает и редактирует заметки, 
   change(graphFolder)
   click('#graph-hubs')
   await until(() => graphInputs.at(-1)?.folder === 'Проекты' && graphInputs.at(-1)?.hideHubs === false, 'общий граф учитывает папку и хабы')
+  click('#graph-legend button[aria-pressed="false"]:last-child')
+  assert.equal(element('#graph-legend button:last-child').getAttribute('aria-pressed'), 'true')
+  assert.equal(document.querySelectorAll('.graph-node.dimmed').length, 1)
+  click('#graph-legend button:last-child')
+  assert.equal(document.querySelectorAll('.graph-node.dimmed').length, 0)
 
   click('#viewer-move')
   await until(() => !element<HTMLButtonElement>('#move-submit').disabled, 'готов диалог переноса')
@@ -373,7 +478,100 @@ test('панель открывает и редактирует заметки, 
   key(body, 'Enter', true)
   await current('Мысль')
   assert.match(content('#viewer-body')!, /Идея для команды/)
+
+  assert.equal(content('#inbox-badge'), '1')
+  click('#inbox-open')
+  await until(() => content('#inbox-list')?.includes('Разобрать'), 'необработанная заметка показана')
+  const agent = element<HTMLSelectElement>('#inbox-agent')
+  assert.equal(agent.value, 'omp')
+  agent.value = 'codex'
+  change(agent)
+  click('#inbox-process')
+  await until(() => content('#inbox-feedback') === 'Agent started.', 'запуск агента подтверждён')
+  assert.deepEqual(agentInputs, [{ root: ROOT, agent: 'codex' }])
+  assert.equal(storage.get('inboxAgent'), 'codex')
+  click('#inbox-list .note')
+  await current('Разобрать')
+  inboxCount = 0
+  events.get('vault.inboxCount')!({ root: ROOT, count: inboxCount })
+  assert.equal(element('#inbox-badge').hidden, true)
+  inboxCount = 1
+  events.get('vault.changed')!({ root: ROOT, paths: [INBOX_ITEM] })
+  await until(() => content('#inbox-badge') === '1', 'изменение хранилища обновило бейдж')
+
+  click('[data-tab="notes"]')
+  click('#tree .folder[title="/vault/Проекты"]')
+  click('#new-note')
+  await until(() => content('#templates-list')?.includes('План проекта'), 'меню показывает шаблон')
+  assert.equal(content('#template-empty'), 'Blank')
+  click('#templates-list button')
+  await until(() => document.querySelector('.new-input'), 'редактор имени показан в дереве')
+  const title = type('.new-input', 'Копия')
+  key(title, 'Enter')
+  await current('Копия')
+  assert.deepEqual(templateInputs[0], { root: ROOT, dir: 'Проекты', name: 'Копия', template: TEMPLATE })
+  assert.equal(content('#viewer-body h1'), 'Копия шаблона')
+
   click('#daily-open')
-  await current('Сегодня')
-  assert.match(content('#viewer-body h1')!, /^\d{4}-\d{2}-\d{2}$/)
+  await until(() => document.querySelector('#daily-days [data-has-note]'), 'существующий день отмечен')
+  const monthName = content('#daily-month')
+  click('#daily-next')
+  assert.notEqual(content('#daily-month'), monthName)
+  click('#daily-prev')
+  assert.equal(content('#daily-month'), monthName)
+  assert.equal(content('#daily-weekdays span:first-child'), 'Mon')
+  await until(() => document.querySelector('#daily-days [data-has-note]'), 'отметка восстановилась после смены месяца')
+  const day = element('#daily-days [data-has-note]').dataset.date!
+  click('#daily-days [data-has-note]')
+  await current(day)
+  assert.deepEqual(dailyInputs[0], { root: ROOT, date: day })
+  assert.equal(element('#daily-popover').hidden, true)
+  click('#daily-open')
+  const today = element('#daily-days [aria-current="date"]').dataset.date
+  click('#daily-today')
+  await until(() => dailyInputs.length === 2, 'кнопка Сегодня отправляет дату')
+  assert.equal(dailyInputs[1].date, today)
+
+  await t.test('запоздавшее упоминание не попадает в новую заметку', async () => {
+    const stale = deferred<Output<'vault.mentions'>>()
+    mentionResponse = stale.promise
+    click(`#tree button[data-path="${PLAN}"]`)
+    await current('План')
+    click('#mentions summary')
+    await until(() => mentionResponse === null, 'запрос для «План» ожидает ответа')
+    click(`#tree button[data-path="${PROJECT_PLAN}"]`)
+    await current('Проектный план')
+    click('#mentions summary')
+    await until(() => content('#mentions .count') === '0', 'новая заметка получила собственный список')
+    stale.resolve({ mentions: [{
+      note: ALPHA, name: 'Альфа', folder: 'Проекты', line: 2, expected: 'Старое упоминание плана',
+      text: 'плана', snippet: 'Старое упоминание плана',
+    }] })
+    await pause(0)
+    assert.equal(content('#mentions .count'), '0')
+    assert.equal(content('#mentions ul'), 'No unlinked mentions.')
+  })
+
+  await t.test('запоздавшие ответ и событие старой базы не меняют Входящие', async () => {
+    const stale = deferred<Output<'vault.inbox'>>()
+    inboxResponse = stale.promise
+    click('#inbox-open')
+    await until(() => inboxResponse === null, 'запрос для старой базы ожидает ответа')
+    key(element('#inbox-agent'), 'Escape')
+    const vault = element<HTMLSelectElement>('#vault-select')
+    vault.value = OTHER_ROOT
+    change(vault)
+    await until(() => content('#inbox-badge') === '2', 'бейдж показывает счётчик новой базы')
+    click('#inbox-open')
+    await until(() => content('#inbox-list')?.includes('Другая запись'), 'диалог показывает список новой базы')
+
+    stale.resolve({ items: [asHit(INBOX_ITEM)], count: 42 })
+    await pause(0)
+    assert.equal(content('#inbox-badge'), '2', 'ответ старой базы не меняет бейдж')
+    assert.equal(content('#inbox-list'), 'Другая записьВходящие', 'ответ старой базы не меняет список')
+    events.get('vault.inboxCount')!({ root: ROOT, count: 99 })
+    assert.equal(content('#inbox-badge'), '2', 'событие старой базы не меняет бейдж даже временно')
+    await pause(0)
+    assert.equal(content('#inbox-list'), 'Другая записьВходящие', 'событие старой базы не меняет список')
+  })
 })

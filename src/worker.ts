@@ -1,21 +1,26 @@
 // Панель работает с файлами только через запросы доверенного воркера.
 import { execFile, spawn } from 'node:child_process'
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
-import { isValidName, noteFileName } from './names.ts'
 import { isInside, toEntries, type Entry } from './tree.ts'
 import { globalGraph, localGraph, noteName, resolveTarget, type LinkIndex } from './links.ts'
 import { IMAGE_EXT } from './markdown.ts'
 import { VaultCache } from './vault-cache.ts'
 import { embedNote, vaultHealth } from './vault-content.ts'
 import { entryStat, existing, NOTE_EXT, pathKey, relativeTarget, vaultError, vaultPath, visiblePath } from './vault-files.ts'
-import { captureNote, dailyNote, moveFile, toggleTask } from './vault-write.ts'
+import { captureNote, createEntry, dailyNote, graphTabState, moveFile, toggleTask, writeGraphTab } from './vault-write.ts'
 import { noteFacets, searchNotes, switchNotes } from './search.ts'
-import type { Events, Input, Output, RequestName } from './protocol.ts'
+import { dailyMonth, fromTemplate, listTemplates } from './vault-collections.ts'
+import { findMentions, linkMention } from './mentions.ts'
+import type { AgentKind, Events, Input, Output, RequestName } from './protocol.ts'
 
 type PanelContext = { panel: { id: string } }
 type RootRequest = Exclude<RequestName, 'vault.pickFolder'>
 type Workspace = { id: string; path: string; hostId: string | null }
+
+const INBOX_AGENTS = {
+  claude: true, codex: true, omp: true, hermes: true, gemini: true, opencode: true, cursor: true, copilot: true,
+} satisfies Record<AgentKind, true>
 
 const MAX_RESPONSE_BYTES = 1024 * 1024
 const GLOBAL_GRAPH_LIMIT = 150
@@ -71,16 +76,55 @@ export default function activate(orca: {
     call(method: 'workspace.list', params: Record<string, never>): Promise<{ workspaces: Workspace[] }>
     call(method: 'workspace.open', params: { workspaceId: string }): Promise<unknown>
     call(method: 'editor.open', params: { workspaceId: string; path: string }): Promise<unknown>
+    call(method: 'agent.launch', params: { workspaceId: string; agent: AgentKind; prompt: string }): Promise<{ terminalId: string }>
+    call(method: 'statusBar.update', params: { id: string; text: string; visible: boolean; tone: 'warning' | 'neutral' }): Promise<unknown>
   }
 }): void {
   const vaults = new Map<string, VaultCache>()
   const post = <K extends keyof Events>(event: K, payload: Events[K], options?: { panel?: string }) =>
     orca.panels.post(event, payload, options)
+  let activeInbox: string | undefined
+  async function updateInboxBar(count?: number) {
+    try {
+      const visible = count !== undefined && count > 0
+      const text = count === undefined ? '' : `Входящие: ${count}`
+      await orca.host.call('statusBar.update', { id: 'inbox', text, visible, tone: visible ? 'warning' : 'neutral' })
+    } catch {
+      // Строка состояния может быть недоступна вне desktop.
+    }
+  }
+  void updateInboxBar()
+
+  async function containingWorkspace(path: string): Promise<Workspace> {
+    const { workspaces } = await orca.host.call('workspace.list', {})
+    let nearest: Workspace | undefined
+    for (const workspace of workspaces) {
+      if ((workspace.hostId === null || workspace.hostId === 'local') && isInside(workspace.path, path) &&
+        (!nearest || workspace.path.length > nearest.path.length)) nearest = workspace
+    }
+    if (!nearest) throw vaultError('unavailable', 'no workspace contains this vault path')
+    return nearest
+  }
+
+  async function openEditor(workspace: Workspace, path: string): Promise<{ ok: true }> {
+    await orca.host.call('workspace.open', { workspaceId: workspace.id })
+    await orca.host.call('editor.open', { workspaceId: workspace.id, path: relative(workspace.path, path) })
+    return { ok: true }
+  }
   const bounded = <T>(value: T): T => {
     if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESPONSE_BYTES) {
       throw vaultError('too_large', 'response too large')
     }
     return value
+  }
+  function filesystemError(error: unknown): never {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EEXIST') throw vaultError('conflict', 'already exists')
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') throw vaultError('invalid_params', 'path is missing or inaccessible')
+    if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'EXDEV') {
+      throw vaultError('unavailable', 'filesystem operation unavailable')
+    }
+    throw error
   }
   function register<K extends RequestName>(
     name: K,
@@ -90,49 +134,70 @@ export default function activate(orca: {
       try {
         const value = handler(input, ctx)
         if (name === 'vault.imageChunk') return value
-        return value instanceof Promise ? value.then(bounded) : bounded(value)
+        return value instanceof Promise ? value.then(bounded, filesystemError) : bounded(value)
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code === 'EEXIST') throw vaultError('conflict', 'already exists')
-        if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') throw vaultError('invalid_params', 'path is missing or inaccessible')
-        if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'EXDEV') {
-          throw vaultError('unavailable', 'filesystem operation unavailable')
-        }
-        throw error
+        filesystemError(error)
       }
     })
   }
   function rooted<K extends RootRequest>(name: K, handler: (input: Input<K>, cache: VaultCache) => Output<K> | Promise<Output<K>>) {
     register(name, (input) => {
+      if (typeof input?.root !== 'string' || !input.root.trim()) throw vaultError('invalid_params', 'expected vault root')
       const root = resolve(input.root)
       const key = pathKey(root)
       let cache = vaults.get(key)
       if (!cache) {
         existing(root, root, 'dir')
-        cache = new VaultCache(root, (payload) => post('vault.changed', payload))
+        cache = new VaultCache(root, (payload) => post('vault.changed', payload), (count) => {
+          post('vault.inboxCount', { root, count })
+          activeInbox ??= key
+          if (activeInbox === key) void updateInboxBar(count)
+        })
         vaults.set(key, cache)
       }
       return handler(input, cache)
     })
   }
 
-  rooted('vault.list', (input, { root }) => {
+  rooted('vault.list', (input, cache) => {
+    const { root } = cache
     const dir = vaultPath(root, input.dir ?? '.')
     existing(root, dir, 'dir')
+    void cache.index
     const raw = readdirSync(dir, { withFileTypes: true }).map((d) => ({ name: d.name, isDir: d.isDirectory() }))
     return toEntries(dir, raw, join)
   })
 
-  rooted('vault.create', (input, cache) => {
-    const { root } = cache
-    const dir = visiblePath(root, input.dir)
-    existing(root, dir, 'dir')
-    if (!isValidName(input.name)) throw vaultError('invalid_params', 'invalid name')
-    const target = join(dir, input.kind === 'note' ? noteFileName(input.name) : input.name.trim())
-    if (input.kind === 'folder') mkdirSync(target)
-    else writeFileSync(target, '', { flag: 'wx' })
-    cache.written(target)
-    return { path: target }
+  rooted('vault.create', (input, cache) => createEntry(cache, input.dir, input.kind, input.name))
+  rooted('vault.inbox', (_, cache) => {
+    const inbox = cache.inbox
+    activeInbox = pathKey(cache.root)
+    void updateInboxBar(inbox.count)
+    return inbox
+  })
+  rooted('vault.mentions', (input, cache) => ({ mentions: findMentions(cache, noteInVault(cache.root, input.path)) }))
+  rooted('vault.linkMention', (input, cache) => linkMention(cache, input))
+  rooted('vault.templates', (_, cache) => ({ templates: listTemplates(cache) }))
+  rooted('vault.createFromTemplate', (input, cache) => fromTemplate(cache, input))
+  rooted('vault.dailyMonth', (input, cache) => ({ days: dailyMonth(cache, input.month) }))
+
+  rooted('vault.graphTab', async (input, { root }) => {
+    const state = graphTabState(root, input)
+    const workspace = await containingWorkspace(root)
+    return openEditor(workspace, writeGraphTab(state))
+  })
+
+  rooted('vault.processInbox', async ({ agent }, { root }) => {
+    if (!Object.hasOwn(INBOX_AGENTS, agent)) throw vaultError('invalid_params', 'unknown agent')
+    const workspace = await containingWorkspace(root)
+    const folder = relative(workspace.path, root)
+    const context = folder ? `Работай в папке хранилища ${JSON.stringify(folder)} относительно workspace.\n` : ''
+    const prompt = context + 'Открой и прочитай `_Гайд_ведения_базы_для_агента.md` и `AGENTS.md`. ' +
+      'Разбери «Входящие»: не больше 10 заметок за проход. ' +
+      'Обнови `Входящие/_Индекс_входящих.md` и `База знаний/_Поисковый_индекс.md`. ' +
+      'Оформляй картинки в формате из гайда. В конце коротко отчитайся о результате.'
+    const { terminalId } = await orca.host.call('agent.launch', { workspaceId: workspace.id, agent, prompt })
+    return { terminalId }
   })
 
   rooted('vault.search', (input, cache) => ({ results: searchNotes(cache.index.files, input) }))
@@ -213,15 +278,7 @@ export default function activate(orca: {
   rooted('vault.openInOrca', async (input, { root }) => {
     const file = noteInVault(root, input.path)
     existing(root, file, 'file')
-    const { workspaces } = await orca.host.call('workspace.list', {})
-    const workspace = workspaces
-      .filter((w) => (w.hostId === null || w.hostId === 'local') && isInside(w.path, file))
-      .sort((a, b) => b.path.length - a.path.length)[0]
-    if (!workspace) throw vaultError('unavailable', 'no workspace contains this note')
-    await orca.host.call('workspace.open', { workspaceId: workspace.id })
-    // editor.open принимает только путь относительно workspace.
-    await orca.host.call('editor.open', { workspaceId: workspace.id, path: relative(workspace.path, file) })
-    return { ok: true }
+    return openEditor(await containingWorkspace(file), file)
   })
 
   // Показать файл или папку в Finder (в Проводнике на Windows) с выделением.
