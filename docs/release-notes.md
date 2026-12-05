@@ -1,5 +1,9 @@
 # Release notes
 
+## 0.14.1
+
+- The drawing tab opens only `.excalidraw.md`; `.excalidraw` files go back to Orca's Excalidraw plugin, which can edit them.
+
 ## 0.14.0
 
 - Excalidraw drawings: `*.excalidraw.md` notes and `![[….excalidraw]]` embeds are drawn in the hand-drawn style (Rough.js, Virgil font); an Orca editor tab for `.excalidraw.md` / `.excalidraw` shows them full screen, view only.

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "obsidian-for-orca",
   "name": "Obsidian for Orca",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Browse and read your Obsidian vaults from the Orca sidebar.",
   "license": "MIT",
   "repository": "https://github.com/I1eanch/orca-obsidian-mac",
@@ -33,7 +33,7 @@
       {
         "id": "excalidraw",
         "title": "Схема Excalidraw",
-        "extensions": [".excalidraw.md", ".excalidraw"],
+        "extensions": [".excalidraw.md"],
         "entry": "panel/excalidraw.html"
       }
     ],
