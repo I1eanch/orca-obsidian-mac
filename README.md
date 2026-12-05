@@ -54,6 +54,7 @@ Add an optional `.orca-obsidian.json` in the vault root to customize the Problem
 ```
 
 - `orphanIgnore` excludes matching notes from the orphan check.
+- `emptySectionIgnore` excludes matching notes from the empty section check (for example daily notes with template headings).
 - `linkIgnoreFrontmatter` skips wikilinks in the named frontmatter properties, including lists.
 - `linkIgnoreFiles` suppresses broken-link and broken-image reports in matching notes without removing valid connections.
 - `requiredFrontmatter` lists fields matching notes must have (non-empty); a nested list means any one of them.

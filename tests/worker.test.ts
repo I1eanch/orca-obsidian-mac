@@ -613,6 +613,16 @@ test('health проверяет пустые разделы, включая Sete
   ])
 })
 
+test('emptySectionIgnore убирает пустые разделы только в подходящих заметках', (t) => {
+  const { put, request } = fixture(t)
+  const daily = put('Ежедневник/2026-12-05.md', '# День\nПлан\n\n## Свободные заметки\n')
+  const note = put('База/Статья.md', '# Статья\nТекст\n\n## Пусто\n')
+  put('.orca-obsidian.json', JSON.stringify({ health: { emptySectionIgnore: ['Ежедневник/**'] } }))
+  const empty = request('vault.health', {}).issues.filter(({ kind }) => kind === 'empty-section')
+  assert.deepEqual(empty, [{ kind: 'empty-section', note, line: 4, target: 'Пусто' }])
+  assert.ok(daily)
+})
+
 test('health проверяет обязательные свойства и обратные ссылки из настроенного индекса', (t) => {
   const { put, request } = fixture(t)
   put('Проекты/_Индекс.md', '[[Проекты/Есть]] [Не wiki](Нет.md)\n`[[Проекты/Нет]]`')

@@ -42,6 +42,7 @@ function fieldName(value: unknown): value is string {
 
 export function readHealthSettings(root: string): {
   orphanIgnore: Glob[]
+  emptySectionIgnore: Glob[]
   linkIgnoreFiles: Glob[]
   linkIgnoreFrontmatter: Set<string>
   requiredFrontmatter: FrontmatterRule[]
@@ -71,6 +72,7 @@ export function readHealthSettings(root: string): {
   }
   return {
     orphanIgnore: globs(strings(settings, 'orphanIgnore')),
+    emptySectionIgnore: globs(strings(settings, 'emptySectionIgnore')),
     linkIgnoreFiles: globs(strings(settings, 'linkIgnoreFiles')),
     linkIgnoreFrontmatter: new Set(strings(settings, 'linkIgnoreFrontmatter')),
     requiredFrontmatter: rules(settings, 'requiredFrontmatter', (rule, context) => {

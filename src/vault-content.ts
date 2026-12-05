@@ -12,7 +12,7 @@ import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
 const orcaKey = (value: string): string => value.normalize('NFC').trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').toLowerCase()
 
 export function vaultHealth(root: string, index: LinkIndex): Output<'vault.health'> {
-  const { orphanIgnore, linkIgnoreFiles, linkIgnoreFrontmatter, requiredFrontmatter, indexes } = readHealthSettings(root)
+  const { orphanIgnore, emptySectionIgnore, linkIgnoreFiles, linkIgnoreFrontmatter, requiredFrontmatter, indexes } = readHealthSettings(root)
   const issues: HealthIssue[] = []
   const existing = new Map<string, boolean>()
   const byPath = new Map(index.files.map(({ path }, i) => [pathKey(path), i]))
@@ -101,7 +101,7 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
       }
       issues.push({ kind, note: path, line, target })
     }
-    emptySections(text, path, issues)
+    if (!matchesHealthGlob(emptySectionIgnore, rel)) emptySections(text, path, issues)
     const file = index.files[i]
     for (const rule of requiredFrontmatter) {
       if (!matchesHealthGlob(rule.files, rel) || matchesHealthGlob(rule.ignore, rel)) continue
