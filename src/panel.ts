@@ -805,7 +805,8 @@ function graphState(root: string): GraphTabState {
     depth: graphDepth.value === '2' ? 2 : 1,
     folder: graphScope === 'global' ? filterValue(graphFolder) : null,
     hideHubs: graphHubs.checked,
-    highlight: searchHighlight === null ? undefined : Array.from(searchHighlight),
+    // Orca проверяет вход plugin.request как JSON (z.json): поле со значением undefined отклоняется.
+    ...(searchHighlight === null ? {} : { highlight: Array.from(searchHighlight) }),
   }
 }
 
@@ -817,6 +818,8 @@ graphFull.addEventListener('click', async () => {
   try {
     await request('vault.graphTab', graphState(root))
   } catch (error) {
+    // Причина в `orca plugin logs`: на экране только общее сообщение.
+    console.error('vault.graphTab failed', errorCode(error), error instanceof Error ? error.message : String(error))
     if (currentVault()?.path === root) say(t(errorCode(error) === 'unavailable' ? 'open_need_workspace' : 'graph_tab_failed'))
   } finally {
     openingGraph = false

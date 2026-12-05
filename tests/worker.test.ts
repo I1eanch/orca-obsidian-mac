@@ -551,3 +551,15 @@ test('health применяет исключения файлов и frontmatter
     { kind: 'wiki-image', note, line: 4, target: 'нет.png' },
   ])
 })
+
+test('health находит экранированную подпись в таблице, даже если путь полный', (t) => {
+  const { put, request } = fixture(t)
+  put('Раздел/План.md')
+  const table = 'Ссылка | Вид\r\n--- | ---\r\n[[Раздел/План\\|подпись]] | с подписью\r\n[[Раздел/План]] | без подписи\r\n'
+  const note = put('_Заметка.md', `${table}\r\n[[Раздел/План\\|подпись]] вне таблицы`)
+  put('Игнор/Заметка.md', table)
+  put('.orca-obsidian.json', JSON.stringify({ health: { linkIgnoreFiles: ['Игнор/**'] } }))
+  assert.deepEqual(request('vault.health', {}).issues, [
+    { kind: 'orca-link', note, line: 3, target: 'Раздел/План' },
+  ])
+})

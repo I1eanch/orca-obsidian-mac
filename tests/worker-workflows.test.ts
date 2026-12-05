@@ -183,7 +183,7 @@ test('mentions и linkMention не принимают служебный син�
   assert.equal(text(note), rows.join('\r\n'))
 })
 
-test('linkMention меняет только первое свободное вхождение и экранирует таблицу', (t) => {
+test('linkMention меняет только первое свободное вхождение в таблице и не добавляет подпись', (t) => {
   const { put, request } = fixture(t)
   const target = put('Раздел/Кофейный напиток.md')
   const expected = '`кофейный напиток` и кофейный напиток | второй кофейный напиток'
@@ -191,7 +191,7 @@ test('linkMention меняет только первое свободное вх
   request('vault.mentions', { path: target })
   const params = { note, line: 3, expected, text: 'кофейный напиток', target }
   assert.deepEqual(request('vault.linkMention', params), { ok: true })
-  assert.ok(text(note).endsWith('`кофейный напиток` и [[Раздел/Кофейный напиток\\|кофейный напиток]] | второй кофейный напиток\r\n'))
+  assert.ok(text(note).endsWith('`кофейный напиток` и [[Раздел/Кофейный напиток]] | второй кофейный напиток\r\n'))
   assert.deepEqual(request('vault.mentions', { path: target }).mentions, [])
   assert.throws(() => request('vault.linkMention', params), { code: 'conflict' })
 })

@@ -62,6 +62,7 @@ test('редактор строит граф документа, открыва�
         if (name === 'vault.changed') changed = callback
       },
       async request(name: string, input: Input<'vault.graph'> | Input<'vault.openInOrca'>) {
+        assert.deepEqual(JSON.parse(JSON.stringify(input)), input, `${name}: вход не JSON`)
         requestRoots.push(input.root)
         if (name === 'vault.facets') return { topFolders: ['Проекты'], folders: ['Проекты'], tags: [], statuses: [] }
         if (name === 'vault.openInOrca' && 'path' in input) {

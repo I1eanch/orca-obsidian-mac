@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { ignoredWikiRanges, matchesHealthGlob, readHealthSettings } from './health-settings.ts'
 import { ATTACHMENT, noteName, resolveTarget, type LinkIndex } from './links.ts'
 import { IMAGE_EXT } from './markdown.ts'
-import { frontmatter, maskCode, sourceLinks } from './markdown-source.ts'
+import { frontmatter, inTable, maskCode, sourceLinks } from './markdown-source.ts'
 import type { HealthIssue, Output } from './protocol.ts'
 import { isInside } from './tree.ts'
 import { NOTE_EXT, pathKey, relativeTarget, vaultError } from './vault-files.ts'
@@ -60,7 +60,13 @@ export function vaultHealth(root: string, index: LinkIndex): Output<'vault.healt
           if (resolveTarget(index, target) === undefined) kind = 'broken-link'
           else if (!link.image) {
             const key = orcaKey(target)
+            const separator = link.raw.indexOf('|')
             if (!orcaPaths.has(key) && (key.includes('/') || !orcaNames.get(key.replace(NOTE_EXT, '')))) kind = 'orca-link'
+            else if (separator > 0 && link.raw[separator - 1] === '\\') {
+              const start = link.at === 0 ? 0 : text.lastIndexOf('\n', link.at - 1) + 1
+              const end = text.indexOf('\n', link.at)
+              if (inTable(text, start, end < 0 ? text.length : end)) kind = 'orca-link'
+            }
           }
         }
         target = kind === 'orca-link' ? link.raw.split(/\\?\|/, 1)[0] : link.raw

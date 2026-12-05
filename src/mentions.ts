@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { frontmatter, maskCode, sourceLinks } from './markdown-source.ts'
+import { frontmatter, inTable, maskCode, sourceLinks } from './markdown-source.ts'
 import type { Input, Mention, Output } from './protocol.ts'
 import { noteHit, snippet } from './search.ts'
 import type { VaultCache } from './vault-cache.ts'
@@ -101,27 +101,6 @@ export function findMentions(cache: VaultCache, path: string): Mention[] {
   return found
 }
 
-const PIPE = /(?<!\\)\|/
-const TABLE_DIVIDER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/
-
-function inTable(text: string, start: number, end: number): boolean {
-  if (!PIPE.test(text.slice(start, end))) return false
-  const next = text.indexOf('\n', end)
-  if (next >= 0) {
-    const after = text.indexOf('\n', next + 1)
-    const row = text.slice(next + 1, after < 0 ? text.length : after)
-    if (PIPE.test(row) && TABLE_DIVIDER.test(row)) return true
-  }
-  while (start > 0) {
-    const last = start - 1
-    start = text.lastIndexOf('\n', last - 1) + 1
-    const row = text.slice(start, last)
-    if (!PIPE.test(row)) break
-    if (TABLE_DIVIDER.test(row)) return true
-  }
-  return false
-}
-
 export function linkMention(cache: VaultCache, input: Input<'vault.linkMention'>): Output<'vault.linkMention'> {
   const { root } = cache
   const note = visiblePath(root, input.note)
@@ -140,9 +119,9 @@ export function linkMention(cache: VaultCache, input: Input<'vault.linkMention'>
   const match = locate(row, phrase(value, false))
   if (!match) throw vaultError('conflict', 'mention no longer available')
   const [from, to] = match
-  const alias = input.expected.slice(from, to).replace(/\|/g, '\\|')
-  const divider = inTable(source, start, end) ? '\\|' : '|'
-  const link = `[[${rel}${divider}${alias}]]`
+  // Orca воспринимает экранированный разделитель подписи как часть пути.
+  const alias = inTable(source, start, end) ? '' : '|' + input.expected.slice(from, to).replace(/\|/g, '\\|')
+  const link = `[[${rel}${alias}]]`
   replaceNote(note, source.slice(0, start + from) + link + source.slice(start + to), stat.mode)
   cache.written(note)
   return { ok: true }

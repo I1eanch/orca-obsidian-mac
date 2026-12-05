@@ -246,6 +246,8 @@ test('панель открывает и редактирует заметки, 
         const handler = handlers[name] as ((input: Input<K>) => Output<K> | Promise<Output<K>>) | undefined
         assert.ok(handler, `unexpected request: ${name}`)
         if ('root' in input) assert.ok(input.root === ROOT || input.root === OTHER_ROOT)
+        // Как z.json() в Orca: вход должен быть чистым JSON (без undefined, функций и т.п.).
+        assert.deepEqual(JSON.parse(JSON.stringify(input)), input, `${name}: вход не JSON`)
         return handler(input)
       },
       on<K extends keyof Events>(name: K, callback: (payload: Events[K]) => void) {
@@ -307,6 +309,10 @@ test('панель открывает и редактирует заметки, 
 
   assert.deepEqual(Array.from(document.querySelectorAll('.seg[data-tab]'), (tab) => tab.textContent), ['Notes', 'Graph', 'Problems'])
   click('[data-tab="graph"]')
+  // Без активного поиска поля highlight нет вовсе (undefined Orca отклоняет); мок проверяет чистый JSON.
+  click('#graph-full')
+  await until(() => fullscreenInputs.length === 1 && !element<HTMLButtonElement>('#graph-full').disabled, 'граф во вкладке без поиска')
+  assert.equal('highlight' in fullscreenInputs[0], false)
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'а', code: 'KeyF', metaKey: true, bubbles: true }))
   const search = element<HTMLInputElement>('#search-input')
   assert.equal(document.activeElement, search)
@@ -325,7 +331,8 @@ test('панель открывает и редактирует заметки, 
   await until(() => document.querySelector('.graph-node.matched[aria-label="Альфа"]'), 'результат поиска выделен на графе')
   assert.ok(document.querySelector('.graph-node.dimmed[aria-label="План"]'))
   click('#graph-full')
-  assert.deepEqual(fullscreenInputs[0], { root: ROOT, scope: 'local', focus: ALPHA, depth: 1, folder: null, hideHubs: true, highlight: [ALPHA] })
+  await until(() => fullscreenInputs.length === 2, 'граф во вкладке с поиском')
+  assert.deepEqual(fullscreenInputs[1], { root: ROOT, scope: 'local', focus: ALPHA, depth: 1, folder: null, hideHubs: true, highlight: [ALPHA] })
   click('[data-tab="notes"]')
 
   const folderFilter = type('#search-folder', 'ект')
@@ -414,7 +421,7 @@ test('панель открывает и редактирует заметки, 
   assert.match(content('#health-results')!, /Missing images \(1\).*Альфа.*Фото\.png.*Line 4/s)
   const problemGroups = Array.from(document.querySelectorAll('#health-results summary'))
   assert.deepEqual(problemGroups.map((summary) => summary.textContent), ['Missing images (1)', 'Broken links (1)', 'Links Orca cannot open (1)'])
-  assert.equal(problemGroups[2].getAttribute('title'), 'Use the full path from the vault root: [[Folder/Subfolder/Note|label]]')
+  assert.equal(problemGroups[2].getAttribute('title'), 'Use the full path from the vault root: [[Folder/Note|label]]; in tables, omit the label: [[Folder/Note]]')
   healthIssue = 'Новый файл.svg'
   click('#health-refresh')
   await until(() => content('#health-results')?.includes(healthIssue), 'перепроверка обновила проблему')

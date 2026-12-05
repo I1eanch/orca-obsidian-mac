@@ -138,3 +138,24 @@ export function* sourceLinks(text: string): IterableIterator<WikiLink | Markdown
     }
   }
 }
+
+const PIPE = /(?<!\\)\|/
+const TABLE_DIVIDER = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t\r]*$/
+
+export function inTable(text: string, start: number, end: number): boolean {
+  if (!PIPE.test(text.slice(start, end))) return false
+  const next = text.indexOf('\n', end)
+  if (next >= 0) {
+    const after = text.indexOf('\n', next + 1)
+    const row = text.slice(next + 1, after < 0 ? text.length : after)
+    if (PIPE.test(row) && TABLE_DIVIDER.test(row)) return true
+  }
+  while (start > 0) {
+    const last = start - 1
+    start = text.lastIndexOf('\n', last - 1) + 1
+    const row = text.slice(start, last)
+    if (!PIPE.test(row)) break
+    if (TABLE_DIVIDER.test(row)) return true
+  }
+  return false
+}
