@@ -6,6 +6,7 @@ import { layout } from './graph.ts'
 import { headingAnchor, IMAGE_EXT, parseBlocks, parseFrontmatter, parseInline, type Block, type Inline, type ListItem, type Properties } from './markdown.ts'
 import { cycleLang, setLang, t, type Key } from './i18n.ts'
 import { highlight } from './highlight.ts'
+import { suggest, type Suggestion, type SuggestOption } from './suggest.ts'
 import type { Events, HealthIssue, HealthKind, Input, NoteHit, Output, RequestName } from './protocol.ts'
 
 type Orca = {
@@ -15,7 +16,7 @@ type Orca = {
     on<K extends keyof Events>(name: K, handler: (payload: Events[K]) => void): void
   }
 }
-type Tab = 'notes' | 'search' | 'graph' | 'health'
+type Tab = 'notes' | 'graph' | 'health'
 type Opened = { root: string; entry: Entry }
 type RenderContext = {
   root: string
@@ -46,12 +47,11 @@ const empty = byId<HTMLElement>('empty')
 const browser = byId<HTMLElement>('browser')
 const tree = byId<HTMLUListElement>('tree')
 const panePath = byId<HTMLSpanElement>('notes-path')
+const notesToolbar = byId<HTMLDivElement>('notes-toolbar')
 const searchInput = byId<HTMLInputElement>('search-input')
 const searchResults = byId<HTMLUListElement>('search-results')
-const searchFolder = byId<HTMLSelectElement>('search-folder')
-const searchTag = byId<HTMLSelectElement>('search-tag')
-const searchStatus = byId<HTMLSelectElement>('search-status')
-const searchFilters = [searchFolder, searchTag, searchStatus]
+const searchCount = byId<HTMLParagraphElement>('search-count')
+const searchClear = byId<HTMLButtonElement>('search-clear')
 const healthResults = byId<HTMLDivElement>('health-results')
 const healthSummary = byId<HTMLSpanElement>('health-summary')
 const graphSvg = document.getElementById('graph') as unknown as SVGSVGElement
@@ -148,10 +148,14 @@ async function save(next: VaultState): Promise<void> {
   if (switched) {
     clearImages()
     facetRequest = null
-    searchResults.replaceChildren()
+    searchFacetData = null
+    for (const filter of searchFilters) filter.options = []
+    resetSearch()
+    syncSearchView()
+    tree.scrollTop = 0
     healthResults.replaceChildren()
     healthSummary.textContent = ''
-    for (const select of [...searchFilters, graphFolder]) select.replaceChildren()
+    graphFolder.replaceChildren()
     for (const dialog of dialogs) if (dialog.open) dialog.close()
     menu.hidden = true
     pendingChanges.clear()
@@ -182,6 +186,7 @@ function render(): void {
   )
   updatePanePath()
   showTab(tab)
+  void runSearch()
   void renderTree()
 }
 
@@ -231,8 +236,8 @@ function showTab(name: Tab): void {
   for (const seg of document.querySelectorAll<HTMLButtonElement>('.seg[data-tab]')) {
     seg.setAttribute('aria-selected', String(seg.dataset.tab === name))
   }
-  for (const pane of ['notes', 'search', 'graph', 'health']) byId(`tab-${pane}`).hidden = pane !== name
-  if (name === 'search') void refreshSearch()
+  for (const pane of ['notes', 'graph', 'health']) byId(`tab-${pane}`).hidden = pane !== name
+  if (name === 'notes') void refreshSearchFacets()
   if (name === 'graph') void renderGraph()
   if (name === 'health') void renderHealth()
 }
@@ -513,43 +518,212 @@ function fillFilter(select: HTMLSelectElement, values: string[], label: Key, sel
   select.selectedIndex = selected === null ? 0 : options.findIndex((option, i) => i > 0 && option.value === selected)
 }
 
-let searchTimer = 0
-searchInput.addEventListener('input', () => {
-  ++searchToken
-  clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => void runSearch(), 250)
-})
-for (const select of searchFilters) select.addEventListener('change', () => void runSearch())
+type SearchFilter = {
+  input: HTMLInputElement
+  list: HTMLUListElement
+  clear: HTMLButtonElement
+  selected: SuggestOption | null
+  options: readonly SuggestOption[]
+  matches: Suggestion[]
+  active: number
+  draft: boolean
+  expanded: boolean
+}
 
-async function refreshSearch(): Promise<void> {
+const filterTemplate = byId<HTMLTemplateElement>('search-filter-template')
+const searchFilters = ([
+  ['folder', 'field_folder'], ['tag', 'field_tag'], ['status', 'field_status'],
+] as const).map(([kind, labelKey]): SearchFilter => {
+  const wrapper = filterTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement
+  const input = wrapper.querySelector('input')!
+  const list = wrapper.querySelector('ul')!
+  const clear = wrapper.querySelector('button')!
+  input.id = `search-${kind}`
+  input.dataset.i18nPlaceholder = input.dataset.i18nAria = labelKey
+  input.setAttribute('aria-controls', list.id = `${input.id}-suggestions`)
+  filterTemplate.before(wrapper)
+  const filter: SearchFilter = {
+    input, list, clear, selected: null, options: [], matches: [], active: 0, draft: false, expanded: false,
+  }
+  input.addEventListener('input', () => {
+    filter.draft = filter.expanded = true
+    if (updateSuggestions(filter)) queueSearch()
+    else syncSearchView()
+    const root = currentVault()?.path
+    if (root && searchFacetData === null) void refreshSearchFacets()
+  })
+  input.addEventListener('focus', () => {
+    if (!filter.draft) return
+    filter.expanded = true
+    if (updateSuggestions(filter)) queueSearch()
+  })
+  input.addEventListener('blur', () => {
+    if (filter.selected && filter.draft) setFilter(filter, filter.selected)
+    else closeSuggestions(filter)
+  })
+  input.addEventListener('keydown', (event) => {
+    if (event.isComposing || list.hidden) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeSuggestions(filter)
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      filter.active = (filter.active + step + filter.matches.length) % filter.matches.length
+      markActiveSuggestion(filter)
+      list.children[filter.active].scrollIntoView({ block: 'nearest' })
+    } else if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
+      if (event.key === 'Enter') event.preventDefault()
+      chooseSuggestion(filter, filter.active)
+    }
+  })
+  // Клик по строке не должен сначала вызвать blur и удалить саму строку.
+  list.addEventListener('mousedown', (event) => event.preventDefault())
+  list.addEventListener('click', (event) => {
+    const option = (event.target as HTMLElement).closest<HTMLElement>('[data-index]')
+    if (option) chooseSuggestion(filter, Number(option.dataset.index))
+  })
+  clear.addEventListener('click', () => {
+    input.focus()
+    setFilter(filter, null)
+    queueSearch()
+  })
+  return filter
+})
+const [searchFolder, searchTag, searchStatus] = searchFilters
+let searchFacetData: Output<'vault.facets'> | null = null
+let searchTimer = 0
+let treeBeforeSearch = 0
+
+function syncFilter(filter: SearchFilter): void {
+  filter.clear.hidden = filter.input.value === ''
+  filter.input.toggleAttribute('data-active', filter.selected !== null)
+  filter.input.setAttribute('aria-expanded', String(!filter.list.hidden))
+  if (filter.list.hidden) filter.input.removeAttribute('aria-activedescendant')
+}
+
+function closeSuggestions(filter: SearchFilter): void {
+  filter.expanded = false
+  filter.list.hidden = true
+  syncFilter(filter)
+}
+
+function setFilter(filter: SearchFilter, selected: SuggestOption | null): void {
+  filter.selected = selected
+  filter.draft = false
+  filter.input.value = selected?.label ?? ''
+  closeSuggestions(filter)
+}
+
+function chooseSuggestion(filter: SearchFilter, index: number): void {
+  const choice = filter.matches[index]
+  if (!choice) return
+  const changed = filter.selected?.value !== choice.value
+  setFilter(filter, choice)
+  if (changed) queueSearch()
+}
+
+function markActiveSuggestion(filter: SearchFilter): void {
+  for (const [i, row] of Array.from(filter.list.children).entries()) {
+    row.setAttribute('aria-selected', String(i === filter.active))
+  }
+  filter.input.setAttribute('aria-activedescendant', filter.list.children[filter.active].id)
+}
+
+function updateSuggestions(filter: SearchFilter): boolean {
+  if (!filter.draft) return false
+  const previous = filter.selected?.value
+  const { exact, matches } = suggest(filter.options, filter.input.value)
+  filter.selected = exact
+  filter.matches = matches
+  filter.list.hidden = !filter.expanded || !matches.length
+  if (!filter.list.hidden) {
+    const active = matches.findIndex(({ value }) => value === exact?.value)
+    filter.active = Math.max(0, active)
+    filter.list.replaceChildren(...matches.map(({ label, start, end }, i) => {
+      const row = document.createElement('li')
+      const mark = document.createElement('mark')
+      row.id = `${filter.list.id}-${i}`
+      row.dataset.index = String(i)
+      row.setAttribute('role', 'option')
+      row.title = label
+      mark.textContent = label.slice(start, end)
+      row.append(label.slice(0, start), mark, label.slice(end))
+      return row
+    }))
+    markActiveSuggestion(filter)
+  }
+  syncFilter(filter)
+  return previous !== exact?.value
+}
+
+async function refreshSearchFacets(): Promise<void> {
   const root = currentVault()?.path
   if (!root) return
   const pending = facets(root)
   try {
-    const { folders, tags, statuses } = await pending
-    if (facetRequest?.promise !== pending || currentVault()?.path !== root) return
-    fillFilter(searchFolder, folders.includes('') ? folders : ['', ...folders], 'all_folders')
-    fillFilter(searchTag, tags, 'all_tags')
-    fillFilter(searchStatus, statuses, 'all_statuses')
+    const data = await pending
+    if (facetRequest?.promise !== pending || currentVault()?.path !== root || searchFacetData === data) return
+    searchFacetData = data
+    searchFolder.options = [{ value: '', label: t('root_folder') }, ...data.folders.filter(Boolean).map((value) => ({ value, label: value }))]
+    searchTag.options = data.tags.map((value) => ({ value, label: value }))
+    searchStatus.options = data.statuses.map((value) => ({ value, label: value }))
+    if (searchFolder.selected?.value === '' && !searchFolder.draft) setFilter(searchFolder, searchFolder.options[0])
+    let changed = false
+    for (const filter of searchFilters) if (updateSuggestions(filter)) changed = true
+    if (changed) queueSearch()
   } catch {
-    if (currentVault()?.path !== root) return
-    if (tab === 'search') say(t('facets_failed'))
+    if (currentVault()?.path === root && tab === 'notes') say(t('facets_failed'))
   }
-  await runSearch()
 }
 
-function searchByTag(tag: string): void {
+function syncSearchView(): boolean {
+  const active = Boolean(searchInput.value.trim() || searchFilters.some((filter) => filter.selected !== null))
+  searchClear.hidden = !searchInput.value && !searchFilters.some((filter) => filter.input.value)
+  if (active && !tree.hidden) treeBeforeSearch = tree.scrollTop
+  const restoreScroll = !active && tree.hidden
+  tree.hidden = notesToolbar.hidden = active
+  searchResults.hidden = searchCount.hidden = !active
+  if (restoreScroll) tree.scrollTop = treeBeforeSearch
+  return active
+}
+
+function queueSearch(delay = 0): void {
+  clearTimeout(searchTimer)
+  ++searchToken
+  searchResults.replaceChildren()
+  searchCount.textContent = ''
+  if (!syncSearchView()) return
+  if (delay) searchTimer = window.setTimeout(() => void runSearch(), delay)
+  else void runSearch()
+}
+
+function resetSearch(): void {
   searchInput.value = ''
-  searchFolder.selectedIndex = searchStatus.selectedIndex = 0
+  for (const filter of searchFilters) setFilter(filter, null)
+}
+
+searchInput.addEventListener('input', () => queueSearch(250))
+searchInput.addEventListener('keydown', (event) => {
+  if (event.isComposing || event.key !== 'Escape' || searchClear.hidden) return
+  event.preventDefault()
+  event.stopPropagation()
+  resetSearch()
+  queueSearch()
+})
+searchClear.addEventListener('click', () => {
+  searchInput.focus()
+  resetSearch()
+  queueSearch()
+})
+
+function searchByTag(tag: string): void {
+  resetSearch()
   const value = tag.replace(/^#/, '')
-  const existing = Array.from(searchTag.options).findIndex((option, i) => i > 0 && option.value === value)
-  if (existing > 0) searchTag.selectedIndex = existing
-  else {
-    if (!searchTag.options.length) searchTag.add(new Option(t('all_tags'), ''))
-    searchTag.add(new Option(value, value))
-    searchTag.selectedIndex = searchTag.options.length - 1
-  }
-  showTab('search')
+  setFilter(searchTag, { value, label: value })
+  showTab('notes')
+  queueSearch()
 }
 
 function markMatches(element: HTMLElement, text: string, query: string): void {
@@ -574,25 +748,25 @@ async function runSearch(): Promise<void> {
   clearTimeout(searchTimer)
   const root = currentVault()?.path
   const query = searchInput.value.trim()
-  const folder = filterValue(searchFolder)
-  const tag = filterValue(searchTag)
-  const status = filterValue(searchStatus)
+  const folder = searchFolder.selected?.value ?? null
+  const tag = searchTag.selected?.value ?? null
+  const status = searchStatus.selected?.value ?? null
   const token = ++searchToken
-  if (!root || (!query && folder === null && tag === null && status === null)) {
-    searchResults.replaceChildren()
-    return
-  }
+  if (!syncSearchView() || !root) return
   try {
     const { results } = await request('vault.search', { root, query, folder, tag, status })
     if (token !== searchToken || currentVault()?.path !== root) return
     const scrollTop = searchResults.scrollTop
+    searchCount.textContent = t('search_count', { count: String(results.length) })
     searchResults.replaceChildren(...(results.length
       ? results.map((r) => noteRow(root, noteEntry(r.path), r.folder, { text: r.snippet, query }))
       : [infoRow(t('no_results'))]))
     searchResults.scrollTop = scrollTop
     markCurrent()
   } catch {
-    if (token === searchToken && currentVault()?.path === root) searchResults.replaceChildren(infoRow(t('search_failed')))
+    if (token !== searchToken || currentVault()?.path !== root) return
+    searchCount.textContent = ''
+    searchResults.replaceChildren(infoRow(t('search_failed')))
   }
 }
 
@@ -1391,7 +1565,8 @@ orca.plugin.on('vault.changed', ({ root, paths }) => {
     if (opened) void renderLinks()
     if (tab === 'graph') void renderGraph()
     if (tab === 'health') void renderHealth()
-    if (tab === 'search' || searchInput.value || searchFilters.some((select) => filterValue(select) !== null)) void refreshSearch()
+    if (tab === 'notes' || !searchResults.hidden) void refreshSearchFacets()
+    if (!searchResults.hidden) void runSearch()
     if (switcherDialog.open) queueSwitcher(0)
   }, 120)
 })
@@ -1706,7 +1881,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (mod && physical('f') && currentVault()) {
     event.preventDefault()
-    showTab('search')
+    showTab('notes')
     searchInput.focus()
     searchInput.select()
   } else if ((mod && (event.code === 'BracketLeft' || event.key === '[')) || (event.altKey && event.key === 'ArrowLeft')) {
@@ -1737,6 +1912,7 @@ function applyLocale(): void {
 // После смены языка заново рисуем всё, где есть текст.
 function refreshText(): void {
   applyLocale()
+  searchFacetData = null
   say('')
   render()
   if (viewing) {

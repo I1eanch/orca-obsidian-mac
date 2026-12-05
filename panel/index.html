@@ -54,13 +54,29 @@
     <section id="browser" class="browser" hidden>
       <div class="segmented" role="tablist" aria-label="Sections">
         <button type="button" role="tab" class="seg" data-tab="notes" aria-selected="true" data-i18n="tab_notes">Notes</button>
-        <button type="button" role="tab" class="seg" data-tab="search" aria-selected="false" data-i18n="tab_search">Search</button>
         <button type="button" role="tab" class="seg" data-tab="graph" aria-selected="false" data-i18n="tab_graph">Graph</button>
         <button type="button" role="tab" class="seg" data-tab="health" aria-selected="false" data-i18n="tab_health">Problems</button>
       </div>
 
       <section id="tab-notes" class="tab-pane" role="tabpanel">
-        <div class="pane-toolbar">
+        <div class="search-field">
+          <input id="search-input" type="search" class="search-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="search_placeholder" data-i18n-aria="search_placeholder" placeholder="Search notes…" aria-label="Search notes…">
+          <button id="search-clear" class="icon-btn small search-clear" type="button" data-i18n-aria="search_clear" data-i18n-title="search_clear" aria-label="Clear search" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="search-filters">
+          <template id="search-filter-template">
+            <div class="search-field">
+              <input class="search-input" type="text" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+              <button class="icon-btn small search-clear" type="button" data-i18n-aria="filter_clear" data-i18n-title="filter_clear" aria-label="Clear filter" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+              </button>
+              <ul class="suggestions tree" role="listbox" hidden></ul>
+            </div>
+          </template>
+        </div>
+        <div id="notes-toolbar" class="pane-toolbar">
           <span id="notes-path" class="pane-path"></span>
           <button id="new-note" type="button" class="icon-btn small" data-i18n-title="new_note" data-i18n-aria="new_note" title="New note" aria-label="New note">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></svg>
@@ -73,16 +89,8 @@
           </button>
         </div>
         <ul id="tree" class="tree scroll-area" role="tree"></ul>
-      </section>
-
-      <section id="tab-search" class="tab-pane" role="tabpanel" hidden>
-        <input id="search-input" type="search" class="search-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="search_placeholder" data-i18n-aria="search_placeholder" placeholder="Search notes..." aria-label="Search notes...">
-        <div class="filters">
-          <select id="search-folder" class="vault-select" data-i18n-aria="field_folder" aria-label="Folder"></select>
-          <select id="search-tag" class="vault-select" data-i18n-aria="field_tag" aria-label="Tag"></select>
-          <select id="search-status" class="vault-select" data-i18n-aria="field_status" aria-label="Status"></select>
-        </div>
-        <ul id="search-results" class="tree scroll-area"></ul>
+        <p id="search-count" class="hint search-count" role="status" hidden></p>
+        <ul id="search-results" class="tree scroll-area" hidden></ul>
       </section>
 
       <section id="tab-graph" class="tab-pane" role="tabpanel" hidden>

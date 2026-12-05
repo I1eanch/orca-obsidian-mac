@@ -95,7 +95,11 @@ test('панель открывает и редактирует заметки, 
       .map((path) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), dir: folders.has(path) })),
     'vault.read': ({ path }) => ({ text: read(path) }),
     'vault.links': ({ path }) => ({ outgoing: [], backlinks: [], missing: path === PROJECT_PLAN && read(path).includes('live') ? ['New link'] : [] }),
-    'vault.facets': () => ({ topFolders: ['Проекты'], folders: ['Проекты'], tags: ['work', 'planning'], statuses: ['active'] }),
+    'vault.facets': () => ({
+      topFolders: ['Проекты'], folders: ['Проекты'],
+      tags: notes.has(`${PROJECTS}/Новая.md`) ? ['work', 'planning', 'scanning'] : ['work', 'planning'],
+      statuses: ['active'],
+    }),
     'vault.findNote': ({ name }) => ({ path: [...notes.keys()].find((path) => asHit(path).name === name) ?? null }),
     'vault.search': (input) => {
       searchInputs.push(input)
@@ -211,18 +215,75 @@ test('панель открывает и редактирует заметки, 
   click('#viewer-back')
   await current('Альфа')
 
+  assert.deepEqual(Array.from(document.querySelectorAll('.seg[data-tab]'), (tab) => tab.textContent), ['Notes', 'Graph', 'Problems'])
+  click('[data-tab="graph"]')
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'а', code: 'KeyF', metaKey: true, bubbles: true }))
+  const search = element<HTMLInputElement>('#search-input')
+  assert.equal(document.activeElement, search)
+  assert.equal(element('#tab-notes').hidden, false)
+  const tree = element('#tree')
+  tree.scrollTop = 29
+
   click('#viewer-properties .tag')
   await until(() => content('#search-results')?.includes('Альфа'), 'пилюля запустила поиск по тегу')
   assert.equal(searchInputs.at(-1)?.tag, 'work')
-  const folderFilter = element<HTMLSelectElement>('#search-folder')
-  folderFilter.value = 'Проекты'
-  change(folderFilter)
+  assert.equal(tree.hidden, true)
+  assert.equal(element('#notes-toolbar').hidden, true)
+  assert.equal(content('#search-count'), 'Results shown: 1')
+
+  const folderFilter = type('#search-folder', 'ект')
+  assert.equal(content('#search-folder-suggestions mark'), 'ект')
+  key(folderFilter, 'Tab')
+  assert.equal(folderFilter.value, 'Проекты')
+  assert.equal(searchInputs.at(-1)?.folder, 'Проекты')
+
   type('#search-input', 'сроки точно')
   await until(() => document.querySelector('#search-results mark'), 'подсвечен сниппет')
   assert.equal(content('#search-results mark'), 'СРОКИ ТОЧНО')
   assert.match(content('#search-results .result-snippet')!, /<img src=x>/)
   assert.equal(document.querySelector('#search-results img'), null)
-  assert.equal(searchInputs.at(-1)?.folder, 'Проекты')
+
+  const tag = element<HTMLInputElement>('#search-tag')
+  tag.focus()
+  type('#search-tag', 'anni')
+  assert.equal(content('#search-tag-suggestions [role=option]'), 'planning')
+  assert.equal(content('#search-tag-suggestions mark'), 'anni')
+  assert.equal(searchInputs.at(-1)?.tag, null, 'частично введённый тег не применяется')
+  key(tag, 'Escape')
+  assert.equal(element('#search-tag-suggestions').hidden, true)
+  type('#search-tag', 'anni')
+
+  const added = `${PROJECTS}/Новая.md`
+  notes.set(added, '# Новая\n#scanning\nСроки точно подтверждены.')
+  events.get('vault.changed')!({ root: ROOT, paths: [added] })
+  await until(() => content('#search-tag-suggestions')?.includes('scanning'), 'событие обновило открытую подсказку')
+  await until(() => content('#search-count') === 'Results shown: 2', 'событие обновило счётчик результатов')
+  key(tag, 'Enter')
+  assert.equal(tag.value, 'planning')
+  assert.equal(element('#search-tag-suggestions').hidden, true)
+  assert.equal(searchInputs.at(-1)?.tag, 'planning')
+
+  const statusFilter = type('#search-status', 'ACTIVE')
+  assert.equal(searchInputs.at(-1)?.status, 'active', 'точный ввод применяет значение без выбора')
+  click('#search-status + button')
+  assert.equal(statusFilter.value, '')
+  assert.equal(searchInputs.at(-1)?.status, null)
+  assert.equal(searchInputs.at(-1)?.tag, 'planning', 'крестик сбрасывает только свой фильтр')
+
+  search.focus()
+  key(search, 'Escape')
+  assert.equal(tree.hidden, false)
+  assert.equal(element('#notes-toolbar').hidden, false)
+  assert.equal(element('#search-results').hidden, true)
+  assert.equal(search.value, '')
+  assert.equal(tag.value, '')
+  assert.equal(folderFilter.value, '')
+  assert.equal(tree.scrollTop, 29)
+  assert.ok(document.querySelector(`#tree .folder[aria-expanded="true"] ~ ul button[data-path="${ALPHA}"]`))
+  type('#search-input', 'сроки точно')
+  click('#search-clear')
+  assert.equal(tree.hidden, false)
+  assert.equal(search.value, '')
 
   // Русская раскладка: key «щ», физическая клавиша KeyO — быстрый переход всё равно открывается.
   document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'щ', code: 'KeyO', metaKey: true, bubbles: true }))
@@ -236,7 +297,6 @@ test('панель открывает и редактирует заметки, 
   assert.equal(element<HTMLDialogElement>('#switcher-dialog').open, false)
 
   click('[data-tab="notes"]')
-  const tree = element('#tree')
   tree.scrollTop = 35
   window.scrollTo(0, 71)
   notes.set(PROJECT_PLAN, '# Новый заголовок\nОбновлённый текст из live')
