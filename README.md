@@ -66,9 +66,11 @@ Patterns use vault-relative paths with `/`: `*` matches within one segment, `?` 
 
 ## Requirements
 
-- Orca 1.4.248 or later
+- Orca 1.4.259 or later
 - macOS (this fork); the Windows code paths are kept.
 - The Obsidian app is not needed: the plugin reads the vault folder itself. To open notes in Orca, the vault folder must be an Orca project.
+
+Setting up the whole kit on a fresh Mac (vault, this plugin, the Excalidraw fork and the web clipper fork): [docs/setup-mac.md](docs/setup-mac.md) (in Russian).
 
 ## Permissions
 
