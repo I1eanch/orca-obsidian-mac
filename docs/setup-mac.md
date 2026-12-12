@@ -1,12 +1,12 @@
 # Установка на чистом Mac
 
-Набор состоит из четырёх частей. Все репозитории приватные, на GitHub у `I1eanch`:
+Набор состоит из четырёх частей. Свои части лежат в приватных репозиториях на GitHub у `I1eanch`, Excalidraw — официальный плагин из каталога Orca:
 
-| Часть | Репозиторий | Куда ставится |
+| Часть | Откуда | Куда ставится |
 |---|---|---|
 | База заметок | `I1eanch/second-brain` | папка `~/Documents/Second Brain` |
 | Obsidian for Orca — панель базы, граф, проверки, синхронизация | `I1eanch/orca-obsidian-mac` | плагин Orca |
-| Excalidraw с поддержкой `.excalidraw.md` | `I1eanch/orca-excalidraw-md` | плагин Orca |
+| Excalidraw 2.6.0 или новее — открывает и сохраняет `.excalidraw.md` | каталог Orca, `stablyai.orca-excalidraw` | плагин Orca |
 | Web Clipper → Vault — сохраняет страницы прямо в базу | `I1eanch/obsidian-clipper-vault` | расширение Chrome |
 
 ## 1. Что нужно заранее
@@ -47,19 +47,15 @@ orca plugin install I1eanch/orca-obsidian-mac
 
 ## 4. Excalidraw для `.excalidraw.md`
 
-```sh
-orca plugin install I1eanch/orca-excalidraw-md
-```
-
-Как и в шаге 3, повторите команду с `--approve ap1-…` из вывода.
-
-Если стоит официальный Excalidraw, выключите его, чтобы рисунки открывал этот:
+Рисунки Obsidian (`.excalidraw.md`) открывает официальный плагин Excalidraw начиная с версии 2.6.0:
 
 ```sh
-orca plugin disable stablyai.orca-excalidraw
+orca plugin install stablyai.orca-excalidraw
 ```
 
-Когда официальный плагин научится открывать `.excalidraw.md` ([stablyai/orca-plugins#95](https://github.com/stablyai/orca-plugins/pull/95)), можно вернуться на него: `orca plugin enable stablyai.orca-excalidraw` и `orca plugin uninstall i1eanch.excalidraw-obsidian-md`.
+Если Orca попросит подтвердить права, повторите команду с `--approve ap1-…` из вывода. Плагин просит только показывать редактор рисунков в изолированном окне.
+
+Если плагин уже стоит, проверьте версию в `orca plugin list`. Если она ниже 2.6.0, обновите: `orca plugin update stablyai.orca-excalidraw`. Если он выключен, включите: `orca plugin enable stablyai.orca-excalidraw`.
 
 ## 5. Web Clipper → Vault
 
