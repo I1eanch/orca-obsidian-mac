@@ -1,13 +1,13 @@
 {
   "manifestVersion": 2,
   "id": "obsidian-for-orca",
-  "name": "Obsidian for Orca",
+  "name": "Obsidian for Orca (Mac)",
   "version": "0.15.0",
   "description": "Browse and read your Obsidian vaults from the Orca sidebar.",
   "license": "MIT",
   "repository": "https://github.com/I1eanch/orca-obsidian-mac",
   "author": {
-    "name": "vrwolf1004"
+    "name": "I1eanch"
   },
   "engines": {
     "orca": ">=1.4.259"

@@ -1,8 +1,10 @@
-# Obsidian for Orca
+# Obsidian for Orca (Mac)
 
 [**English**](README.md) | [한국어](README.ko.md)
 
 Browse and read your [Obsidian](https://obsidian.md) vaults from the Orca sidebar. Notes are plain Markdown files, so any folder works.
+
+A macOS fork of [vrwolf1004/orca-obsidian](https://github.com/vrwolf1004/orca-obsidian) by vrwolf1004, extended with capture, inbox, daily notes, graph, health checks and git sync. Not affiliated with Obsidian or Orca.
 
 ## Screenshots
 
